@@ -30,7 +30,7 @@ use helpers::double               // import one fn into scope
 use "./sub/geo.wscript" as geo    // explicit path, relative to this file
 ```
 
-Rules: a registered host module wins over a file of the same name. Each file is a module named by its stem (or `as` alias) — names are unique program-wide. Cyclic imports are fine (there are no top-level statements, so no initialization order). Types declared in any file are ambient across the program, like host types; functions are file-scoped and reached via `module::fn`. Only the \*entry\* file's fns are callable by the host. The whole graph compiles into one unit — diagnostics and stack traces name the right file.
+Rules: a registered host module wins over a file of the same name. Each file is a module named by its stem (or `as` alias) — names are unique program-wide. Cyclic imports are fine (there are no top-level statements, so no initialization order). Types declared in any file are ambient across the program, like host types; functions are file-scoped and reached via `module::fn`. Files are loaded only from the directory of the entry file, the directories below it, and `src_roots`: a path that leads elsewhere (`..`, an absolute path, a symbolic link) is an error, and so is a file that does not end in `.wscript` (or in the ending of the entry file). `wscript check` and the editor take the file that you check as the entry file, so a project whose files import from a parent directory lists that directory in `src_roots`. Only the \*entry\* file's fns are callable by the host. The whole graph compiles into one unit — diagnostics and stack traces name the right file.
 
 > [!NOTE]
 > **The prelude**

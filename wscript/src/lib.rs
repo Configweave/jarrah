@@ -247,7 +247,10 @@ impl wscript_compiler::SourceResolver for FsResolver {
         let candidates: Vec<PathBuf> = match &spec {
             wscript_compiler::ImportSpec::Path(p) => {
                 if !is_script(Path::new(p)) {
-                    return Err("the name of a script file must end in `.wscript`".to_string());
+                    return Err(
+                        "a script file ends in `.wscript`, or in the ending of the entry file"
+                            .to_string(),
+                    );
                 }
                 vec![from_dir.join(p)]
             }

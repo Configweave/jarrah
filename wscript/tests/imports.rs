@@ -24,11 +24,7 @@ fn write(path: PathBuf, text: &str) -> PathBuf {
     path
 }
 
-fn compile_as(
-    entry: &Path,
-    roots: Vec<PathBuf>,
-    import: &str,
-) -> Result<Compiled, CompileFailure> {
+fn compile_as(entry: &Path, roots: Vec<PathBuf>, import: &str) -> Result<Compiled, CompileFailure> {
     Session::builder().src_roots(roots).build().compile(
         &entry.to_string_lossy(),
         &format!("use {import}\nfn main() -> int {{ x::n() }}"),
