@@ -103,7 +103,6 @@ fn a_file_with_another_ending_is_not_loaded() {
     }
 }
 
-/// The review's own case: a system file, by its absolute path.
 #[cfg(unix)]
 #[test]
 fn a_system_file_is_not_loaded() {

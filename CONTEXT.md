@@ -278,7 +278,8 @@ answers only "what has the host registered?". Cheap to clone; `analyze`,
 the benchmarks — builds one instead of reassembling the pipeline.
 
 **Resolver** (`SourceResolver`) — how a `use` is turned into source text.
-`FsResolver` searches the importing file's directory then the **source roots**;
+`FsResolver` searches the importing file's directory then the **source roots**,
+and loads only script files below the entry file's directory or a source root;
 `NoImports` refuses everything; a host may supply its own.
 
 ---
@@ -288,7 +289,7 @@ the benchmarks — builds one instead of reassembling the pipeline.
 **Manifest** (`wscript.toml`) — project configuration: source roots for import
 resolution, and interface files to typecheck against.
 
-**Source roots** — directories an import is resolved against.
+**Source roots** — directories an import is resolved against, and may load from.
 
 **Project** — what the CLI derives from a path on disk: the **session** to
 compile with, plus the `.wscripti` indexes for goto-definition. Built by

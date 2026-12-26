@@ -167,6 +167,7 @@ impl SessionBuilder {
 
     /// Search these directories for `use name` imports, after the
     /// importing file's own directory — `wscript.toml`'s `src_roots`.
+    /// They also widen what `use "path"` may load: see [`FsResolver`].
     /// Shorthand for [`SessionBuilder::resolver`] with an [`FsResolver`],
     /// and the reason the roots are hard to forget: they are set where
     /// the session is built, not where it is used.
@@ -174,8 +175,10 @@ impl SessionBuilder {
         self.resolver(FsResolver { roots })
     }
 
-    /// Build the session. Without an explicit resolver, imports resolve
-    /// on the filesystem relative to the importing file and nowhere else.
+    /// Build the session. Without an explicit resolver, imports **read the
+    /// disk**: script files below the entry file's directory, and nothing
+    /// else (see [`FsResolver`]). Pass [`NoImports`](crate::NoImports) to
+    /// [`resolver`](SessionBuilder::resolver) for a session that reads none.
     pub fn build(self) -> Session {
         Session {
             ctx: Context::from_registry(self.registry),

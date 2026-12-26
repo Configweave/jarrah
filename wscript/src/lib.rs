@@ -180,7 +180,7 @@ impl Context {
 
     /// Compile a script that may import other script files (`use helpers`
     /// / `use "./x.wscript" as x`), resolved through `resolver` — use
-    /// [`FsResolver`] for filesystem imports relative to the entry file.
+    /// [`FsResolver`] for filesystem imports below the entry file's directory.
     /// The whole import graph becomes ONE unit (see `unit.source_map`
     /// and the returned per-file sources for diagnostics rendering).
     pub fn compile_entry(
@@ -197,9 +197,15 @@ impl Context {
 /// importing file, then under each configured source root; path imports
 /// resolve relative to the importing file. Canonicalized paths dedup the
 /// import graph.
+///
+/// It **reads the disk**, but only script files below the directory of the
+/// entry file or below a source root. The canonical path counts, so `..`,
+/// an absolute path or a symbolic link does not lead out. A script file ends
+/// in `.wscript`, or has the ending of the entry file.
 pub struct FsResolver {
     /// Extra directories searched (after the importing file's own
     /// directory) for `use name` imports — `wscript.toml`'s `src_roots`.
+    /// A path import may name a file below them too.
     pub roots: Vec<std::path::PathBuf>,
 }
 
@@ -216,15 +222,35 @@ impl Default for FsResolver {
 }
 
 impl wscript_compiler::SourceResolver for FsResolver {
+    /// Without an entry file to go by, `from` counts as the entry file.
     fn resolve(
         &self,
         from: &str,
         spec: wscript_compiler::ImportSpec,
     ) -> Result<wscript_compiler::ResolvedSource, String> {
+        self.resolve_in(from, from, spec)
+    }
+
+    fn resolve_in(
+        &self,
+        entry: &str,
+        from: &str,
+        spec: wscript_compiler::ImportSpec,
+    ) -> Result<wscript_compiler::ResolvedSource, String> {
         use std::path::{Path, PathBuf};
-        let from_dir = Path::new(from).parent().unwrap_or(Path::new("."));
+        let entry_ext = Path::new(entry).extension();
+        let is_script = |p: &Path| {
+            p.extension()
+                .is_some_and(|ext| ext == "wscript" || Some(ext) == entry_ext)
+        };
+        let from_dir = parent_dir(from);
         let candidates: Vec<PathBuf> = match &spec {
-            wscript_compiler::ImportSpec::Path(p) => vec![from_dir.join(p)],
+            wscript_compiler::ImportSpec::Path(p) => {
+                if !is_script(Path::new(p)) {
+                    return Err("the name of a script file must end in `.wscript`".to_string());
+                }
+                vec![from_dir.join(p)]
+            }
             wscript_compiler::ImportSpec::Name(n) => {
                 let file = format!("{n}.wscript");
                 std::iter::once(from_dir.to_path_buf())
@@ -233,28 +259,42 @@ impl wscript_compiler::SourceResolver for FsResolver {
                     .collect()
             }
         };
-        for cand in &candidates {
-            if cand.is_file() {
-                let src = std::fs::read_to_string(cand).map_err(|e| e.to_string())?;
-                let key = cand
-                    .canonicalize()
-                    .map(|p| p.to_string_lossy().into_owned())
-                    .unwrap_or_else(|_| cand.to_string_lossy().into_owned());
-                return Ok(wscript_compiler::ResolvedSource {
-                    key,
-                    path: cand.to_string_lossy().into_owned(),
-                    src,
-                });
-            }
+        if let Some(cand) = candidates.iter().find(|c| c.is_file())
+            && let Ok(real) = cand.canonicalize()
+            && is_script(&real)
+            && std::iter::once(parent_dir(entry))
+                .chain(self.roots.iter().map(PathBuf::as_path))
+                .filter_map(|dir| dir.canonicalize().ok())
+                .any(|dir| real.starts_with(dir))
+        {
+            // Read the path that was checked, not the one that was written.
+            let src = std::fs::read_to_string(&real).map_err(|e| e.to_string())?;
+            return Ok(wscript_compiler::ResolvedSource {
+                key: real.to_string_lossy().into_owned(),
+                path: cand.to_string_lossy().into_owned(),
+                src,
+            });
         }
+        // One message for a missing file and a refused one: an import must
+        // not tell a script which files exist elsewhere on the disk.
         Err(format!(
-            "no such file (looked for {})",
+            "no such script file below the directory of the entry file or a source root \
+             (looked for {})",
             candidates
                 .iter()
                 .map(|c| c.display().to_string())
                 .collect::<Vec<_>>()
                 .join(", ")
         ))
+    }
+}
+
+/// The directory of a file path; the working directory when it names none.
+fn parent_dir(path: &str) -> &std::path::Path {
+    use std::path::Path;
+    match Path::new(path).parent() {
+        Some(dir) if !dir.as_os_str().is_empty() => dir,
+        _ => Path::new("."),
     }
 }
 
