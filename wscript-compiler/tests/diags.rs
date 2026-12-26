@@ -11,6 +11,7 @@
 //!   generated (5,000 nested parens); as fixtures they would be 10 KB of
 //!   punctuation.
 //! - `nested_interpolation_errors_instead_of_overflowing`, for the same reason.
+//! - the `match_check_*` tests, whose sources are generated too.
 //! - `units_are_zero_cost`, a differential *bytecode* assertion, not a
 //!   diagnostic one.
 
@@ -239,6 +240,87 @@ fn nested_interpolation_errors_instead_of_overflowing() {
     assert_eq!(codes(&open), ["E0114"]);
     // Sane nesting still compiles.
     ok(&nested(80));
+}
+
+// ------------------------------------------------- match check step limit
+
+/// A match on a struct with the bool fields f0, g0, f1, g1, …: two arms for
+/// each pair, then `last_arms`. Each pair doubles the cases to analyse.
+fn match_on_bool_pairs(pairs: usize, last_arms: &str) -> String {
+    let fields: String = (0..pairs)
+        .map(|i| format!("f{i}: bool, g{i}: bool, "))
+        .collect();
+    let arms: String = (0..pairs)
+        .map(|i| {
+            format!(
+                "P {{ f{i}: true, g{i}: true, .. }} => 1,\n\
+                 P {{ f{i}: false, g{i}: false, .. }} => 2,\n"
+            )
+        })
+        .collect();
+    format!(
+        "struct P {{ {fields} }}\nfn f(p: P) -> int {{ match p {{\n{arms}{last_arms}\n}} }}\n\
+         fn main() {{}}"
+    )
+}
+
+/// `codes`, but a compile that does not end fails the test. The deadline is
+/// only there to tell "ends" from "does not": it is no performance bound.
+fn codes_within_deadline(src: String) -> Vec<&'static str> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || tx.send(codes(&src)));
+    rx.recv_timeout(std::time::Duration::from_secs(60))
+        .expect("the compiler did not finish")
+}
+
+#[test]
+fn match_check_stops_at_the_step_limit() {
+    // Not exhaustive, but no analysis within the limit can tell.
+    assert_eq!(
+        codes_within_deadline(match_on_bool_pairs(30, "")),
+        ["E0281"]
+    );
+    // A guarded `_` does not count.
+    assert_eq!(
+        codes_within_deadline(match_on_bool_pairs(30, "_ if p.f0 => 3,")),
+        ["E0281"]
+    );
+    // The `_` arm that the diagnostic asks for settles it.
+    assert!(codes_within_deadline(match_on_bool_pairs(30, "_ => 3,")).is_empty());
+    assert!(codes_within_deadline(match_on_bool_pairs(30, "other => 3,")).is_empty());
+}
+
+#[test]
+fn match_check_limits_the_expansion_of_or_patterns() {
+    // One arm that expands to 2^30 rows without a branch of the analysis.
+    let fields: String = (0..30).map(|i| format!("f{i}: int, ")).collect();
+    let pats: String = (0..30).map(|i| format!("f{i}: _ | _, ")).collect();
+    let src = |last: &str| {
+        format!(
+            "struct P {{ {fields} }}\nfn f(p: P) -> int {{ match p {{\n\
+             P {{ {pats} }} => 1,\n{last}\n}} }}\nfn main() {{}}"
+        )
+    };
+    assert_eq!(codes_within_deadline(src("")), ["E0281"]);
+    assert!(codes_within_deadline(src("_ => 2,")).is_empty());
+}
+
+#[test]
+fn match_check_is_exact_below_the_step_limit() {
+    // Few pairs: still a missing case with a witness.
+    assert_eq!(codes(&match_on_bool_pairs(8, "")), ["E0260"]);
+
+    // A large flat match reaches no limit.
+    let n = 500;
+    let variants: String = (0..n).map(|i| format!("V{i}(int), ")).collect();
+    let arms = |n: usize| -> String { (0..n).map(|i| format!("E::V{i}(_) => {i},\n")).collect() };
+    let src = |arms: String| {
+        format!(
+            "enum E {{ {variants} }}\nfn f(e: E) -> int {{ match e {{\n{arms}}} }}\nfn main() {{}}"
+        )
+    };
+    ok(&src(arms(n)));
+    assert_eq!(codes(&src(arms(n - 1))), ["E0260"]);
 }
 
 // ------------------------------------------------------------ unit families

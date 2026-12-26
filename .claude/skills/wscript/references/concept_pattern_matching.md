@@ -6,6 +6,11 @@ _match is an expression, exhaustiveness-checked at compile time, with guards, or
 variant is a compile error with a witness. Exhaustiveness analysis is exact for nested
 variant / struct / bool / literal patterns.
 
+The analysis has a step limit, because its time can double with each added field or arm.
+A `match` that reaches the limit is the compile error `E0281`, unless it has a `_` arm
+without a guard: add one, or split the match. Warnings about unreachable arms can be
+missing in such a match. Hand-written matches do not come near the limit.
+
 
 ```rust
 fn handle(e: Event) -> bool {
