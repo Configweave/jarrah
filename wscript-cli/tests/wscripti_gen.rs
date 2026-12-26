@@ -15,6 +15,32 @@ use std::path::PathBuf;
 
 use wscript_core::bytecode::Const;
 
+#[test]
+fn interface_field_can_name_a_later_struct() {
+    let mut reg = wscript::Registry::new();
+    let src = "struct A { b: B }\nstruct B { n: int }";
+    let (diags, _) = wscript_compiler::wscripti::load(src, &mut reg);
+    assert!(diags.is_empty(), "{diags:?}");
+    let a = reg.defs.id_of("A").unwrap();
+    let b = reg.defs.id_of("B").unwrap();
+    let fields = &reg.defs.as_struct(a).unwrap().fields;
+    assert_eq!(fields[0].1, wscript::Type::Named(b));
+}
+
+#[test]
+fn interface_types_can_reference_each_other() {
+    let mut reg = wscript::Registry::new();
+    let src = "enum Link { End, Next(Node) }\nstruct Node { link: Link }";
+    let (diags, _) = wscript_compiler::wscripti::load(src, &mut reg);
+    assert!(diags.is_empty(), "{diags:?}");
+    let link = reg.defs.id_of("Link").unwrap();
+    let node = reg.defs.id_of("Node").unwrap();
+    let variants = &reg.defs.as_enum(link).unwrap().variants;
+    assert_eq!(variants[1].fields[0].1, wscript::Type::Named(node));
+    let fields = &reg.defs.as_struct(node).unwrap().fields;
+    assert_eq!(fields[0].1, wscript::Type::Named(link));
+}
+
 fn wscripti_path() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .parent()

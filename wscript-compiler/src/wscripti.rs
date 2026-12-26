@@ -266,9 +266,16 @@ pub fn load(source: &str, reg: &mut Registry) -> (Vec<Diagnostic>, WscriptiIndex
         diags: &mut diags,
         index: &mut index,
     };
-    // Types first (signatures reference them), then modules.
+    // Reserve all names before resolving even the first field or variant.
+    // Only populate new definitions, leaving live registrations intact.
+    let mut pending = Vec::new();
     for item in &parsed.file.items {
-        loader.load_type(item);
+        if let Some(id) = loader.declare_type(item) {
+            pending.push((item, id));
+        }
+    }
+    for (item, id) in pending {
+        loader.load_type(item, id);
     }
     for item in &parsed.file.items {
         match item {
@@ -311,24 +318,38 @@ impl<'a> Loader<'a> {
         );
     }
 
-    fn name_taken(&self, name: &str) -> bool {
-        self.reg.defs.id_of(name).is_some()
+    fn declare_type(&mut self, item: &Item) -> Option<DefId> {
+        let name = match item {
+            Item::Struct(s) => &s.name,
+            Item::Enum(e) => &e.name,
+            _ => return None,
+        };
+        self.index.types.insert(name.name.clone(), name.span);
+        if self.reg.defs.id_of(&name.name).is_some() {
+            return None;
+        }
+        let def = match item {
+            Item::Struct(s) => DefKind::Struct(StructDef {
+                name: s.name.name.clone(),
+                fields: vec![],
+                opaque: s.opaque,
+                host: true,
+                rust_type: None,
+            }),
+            Item::Enum(e) => DefKind::Enum(EnumDef {
+                name: e.name.name.clone(),
+                variants: vec![],
+                host: true,
+                rust_type: None,
+            }),
+            _ => unreachable!(),
+        };
+        Some(self.reg.defs.push(def))
     }
 
-    fn load_type(&mut self, item: &Item) {
+    fn load_type(&mut self, item: &Item, id: DefId) {
         match item {
             Item::Struct(s) => {
-                self.index.types.insert(s.name.name.clone(), s.name.span);
-                if self.name_taken(&s.name.name) {
-                    return;
-                }
-                let id = self.reg.defs.push(DefKind::Struct(StructDef {
-                    name: s.name.name.clone(),
-                    fields: vec![],
-                    opaque: s.opaque,
-                    host: true,
-                    rust_type: None,
-                }));
                 let fields: Vec<(String, Type)> = s
                     .fields
                     .iter()
@@ -339,16 +360,6 @@ impl<'a> Loader<'a> {
                 }
             }
             Item::Enum(e) => {
-                self.index.types.insert(e.name.name.clone(), e.name.span);
-                if self.name_taken(&e.name.name) {
-                    return;
-                }
-                let id = self.reg.defs.push(DefKind::Enum(EnumDef {
-                    name: e.name.name.clone(),
-                    variants: vec![],
-                    host: true,
-                    rust_type: None,
-                }));
                 let variants: Vec<VariantDef> = e
                     .variants
                     .iter()
