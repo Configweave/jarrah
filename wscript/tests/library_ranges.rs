@@ -12,6 +12,8 @@ fn check_padding(method: &str) {
     // The fill alone fits in 64 MiB. The original byte puts it over.
     let result = Vm::new(&ctx).call::<_, String>(&unit, "pad", (16_777_217i64,));
     assert!(matches!(result, Err(Error::Runtime(e)) if e.message.contains("too large")));
+    let result = Vm::new(&ctx).call::<_, String>(&unit, "pad", (i64::MAX,));
+    assert!(matches!(result, Err(Error::Runtime(e)) if e.message.contains("too large")));
 }
 
 #[test]
@@ -79,4 +81,37 @@ fn equals_in_env_key_faults() {
 fn nul_in_environment_faults() {
     check_invalid_env("A\0B", "x");
     check_invalid_env("A", "x\0y");
+}
+
+#[cfg(unix)]
+#[test]
+fn environment_overrides_are_shared_only_within_the_module() {
+    const KEY: &str = "WSCRIPT_TEST_LOCAL_OVERRIDE";
+    let before = std::env::var(KEY).ok();
+    let src = r#"
+        use process
+        fn set() {
+            process::set_env("WSCRIPT_TEST_LOCAL_OVERRIDE", "first")
+            process::set_env("WSCRIPT_TEST_LOCAL_OVERRIDE", "second=value")
+        }
+        fn read() -> Option[string] { process::env("WSCRIPT_TEST_LOCAL_OVERRIDE") }
+        fn child() -> string {
+            let out = process::run("sh", ["-c", "echo $WSCRIPT_TEST_LOCAL_OVERRIDE"]).unwrap()
+            out.stdout.trim()
+        }
+    "#;
+    let ctx = Context::new().module(wscript_std::process());
+    let unit = ctx.compile(src).unwrap();
+    Vm::new(&ctx).call::<_, ()>(&unit, "set", ()).unwrap();
+    let mut vm = Vm::new(&ctx);
+    let read: Option<String> = vm.call(&unit, "read", ()).unwrap();
+    assert_eq!(read.as_deref(), Some("second=value"));
+    let child: String = vm.call(&unit, "child", ()).unwrap();
+    assert_eq!(child, "second=value");
+    assert_eq!(std::env::var(KEY).ok(), before);
+
+    let other = Context::new().module(wscript_std::process());
+    let unit = other.compile(src).unwrap();
+    let read: Option<String> = Vm::new(&other).call(&unit, "read", ()).unwrap();
+    assert_eq!(read, before);
 }
