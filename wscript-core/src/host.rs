@@ -113,13 +113,59 @@ where
 /// limit is higher than [`MAX_VALUE_DEPTH`](crate::value::MAX_VALUE_DEPTH)
 /// because the deepest JSON and XML that std parses has to convert: 128
 /// nested XML elements with repeated names take four levels each.
-/// At the limit a debug build needs about 1.2 MiB of stack for
+/// At the limit a debug build needs about 1.1 MiB of stack for
 /// `json::Value`, so it fits in the 2 MiB of a Rust thread. Types with many
 /// fields need more for each level.
+///
+/// Below many nested calls from native code less stack is left, so there the
+/// limit goes down, but never under [`MIN_CONVERSION_DEPTH`]. See
+/// [`ReservedLevels`].
 pub const MAX_CONVERSION_DEPTH: usize = 544;
+
+/// The conversion depth that is always allowed, also at the limit of nested
+/// calls from native code.
+pub const MIN_CONVERSION_DEPTH: usize = 128;
+
+/// The conversion levels that fit in a 2 MiB stack when nothing else is on
+/// it: 2 KiB for each level in a debug build, and some stack to spare.
+const STACK_LEVELS: usize = 900;
 
 thread_local! {
     static CONVERSION_DEPTH: Cell<usize> = const { Cell::new(0) };
+    static RESERVED_LEVELS: Cell<usize> = const { Cell::new(0) };
+}
+
+/// Native stack that a VM uses for a nested call, given as the number of
+/// conversion levels that would take as much. While this is alive, the
+/// conversions on this thread have that much less. It counts and does not
+/// measure the stack, so a script gets the same result in each build.
+#[must_use = "the reservation ends when this is dropped"]
+pub struct ReservedLevels {
+    levels: usize,
+    _not_send: PhantomData<*const ()>,
+}
+
+impl ReservedLevels {
+    pub fn new(levels: usize) -> ReservedLevels {
+        RESERVED_LEVELS.with(|reserved| reserved.set(reserved.get() + levels));
+        ReservedLevels {
+            levels,
+            _not_send: PhantomData,
+        }
+    }
+}
+
+impl Drop for ReservedLevels {
+    fn drop(&mut self) {
+        RESERVED_LEVELS.with(|reserved| reserved.set(reserved.get() - self.levels));
+    }
+}
+
+/// How deep a conversion may be nested now.
+fn conversion_limit() -> usize {
+    STACK_LEVELS
+        .saturating_sub(RESERVED_LEVELS.with(Cell::get))
+        .clamp(MIN_CONVERSION_DEPTH, MAX_CONVERSION_DEPTH)
 }
 
 /// One level of a running conversion; dropping it leaves the level.
@@ -127,15 +173,15 @@ thread_local! {
 pub struct ConversionLevel(PhantomData<*const ()>);
 
 impl ConversionLevel {
-    /// Enter one more level, or fail when [`MAX_CONVERSION_DEPTH`] levels
-    /// are active on this thread. The conversions of this crate and of
+    /// Enter one more level, or fail when as many levels as the limit allows
+    /// are active on this thread (see [`MAX_CONVERSION_DEPTH`]). The conversions of this crate and of
     /// `#[derive(Script)]` call it. A hand-written [`FromValue`] or
     /// [`IntoValue`] needs it only when it recurses without going through
     /// one of those. The counter is per thread, not a parameter, so that
     /// the signatures of the traits do not carry it.
     pub fn enter() -> Result<ConversionLevel, HostError> {
         CONVERSION_DEPTH.with(|depth| {
-            if depth.get() >= MAX_CONVERSION_DEPTH {
+            if depth.get() >= conversion_limit() {
                 return Err(HostError::msg(
                     "value nesting too deep to convert at the host boundary (cyclic value?)",
                 ));

@@ -10,8 +10,8 @@ use wscript::core::defs::DefId;
 use wscript::core::value::Key;
 use wscript::{
     CompiledUnit, Context, DefTable, Error, Fault, FromValue, HostCtx, HostError, IntoValue,
-    MAX_CONVERSION_DEPTH, Module, REENTRY_DEPTH_LIMIT, Script, ScriptClosure, ScriptType, Shared,
-    Type, Value, Vm,
+    MAX_CONVERSION_DEPTH, MIN_CONVERSION_DEPTH, Module, REENTRY_DEPTH_LIMIT, Script, ScriptClosure,
+    ScriptType, Shared, Type, Value, Vm,
 };
 use wscript_std::DynValue;
 
@@ -394,26 +394,26 @@ struct Same { n: int, v: Value }
 impl Eq for Same {
     fn eq(self, other: Same) -> bool {
         if self.n == 1 { return convert(self.v) > 0 }
-        let next = Same { n: self.n - 1, v: self.v }
-        [[[[[next]]]]] == [[[[[next]]]]]
+        // Two values: a value is equal to itself without a call.
+        let n = self.n - 1
+        [[[[[Same { n: n, v: self.v }]]]]] == [[[[[Same { n: n, v: self.v }]]]]]
     }
 }
 fn equals(n: int, v: Value) -> int {
-    let s = Same { n: n, v: v }
-    if s == s { 1 } else { 0 }
+    if Same { n: n, v: v } == Same { n: n, v: v } { 1 } else { 0 }
 }
 "#;
 
 /// The limit of nested calls and the limit of conversions hold together: a
-/// conversion at its limit, below as many nested calls as a VM allows, fits
-/// in the 2 MiB stack of a Rust thread.
+/// conversion below as many nested calls as a VM allows has a lower limit,
+/// and fits in the 2 MiB stack of a Rust thread.
 #[test]
 fn a_deep_conversion_in_nested_calls_fits_in_a_thread_stack() {
     let run = || {
         let ctx = context();
         let unit = ctx.compile(NESTED).unwrap();
         let mut vm = Vm::new(&ctx);
-        let depth = MAX_CONVERSION_DEPTH / 2 - 1;
+        let depth = MIN_CONVERSION_DEPTH / 2 - 1;
         let calls = Value::Int(REENTRY_DEPTH_LIMIT as i64);
         for name in ["closures", "comparators", "callbacks", "displays", "equals"] {
             for (value, nested) in [
@@ -427,6 +427,10 @@ fn a_deep_conversion_in_nested_calls_fits_in_a_thread_stack() {
                 let too_deep = nested(&unit, 100_000);
                 assert_too_deep(vm.call_values(&unit, name, vec![calls.clone(), too_deep]));
             }
+            // A few nested calls do not lower the limit.
+            let fits = nested_list(&unit, MAX_CONVERSION_DEPTH / 2 - 1);
+            vm.call_values(&unit, name, vec![Value::Int(8), fits])
+                .unwrap();
             // The calls are at their limit: one more is a fault.
             let more = Value::Int(REENTRY_DEPTH_LIMIT as i64 + 1);
             let fault = vm.call_values(&unit, name, vec![more, null(&unit)]);
