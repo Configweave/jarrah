@@ -21,7 +21,7 @@ mod code;
 
 use std::collections::HashMap;
 
-use code::{CodeBuf, Label, Reg, RegAlloc, ValueReg, Window};
+use code::{CodeBuf, Label, Reg, RegAlloc, ValueReg, Window, operand};
 
 use wscript_core::bytecode::{
     Builtin, CallTarget, CaptureSrc, CompiledUnit, Const, FaultCode, FnProto, Instr, VTable,
@@ -32,18 +32,22 @@ use wscript_core::span::Span;
 
 use crate::ast::*;
 use crate::check::{
-    BinOpKind, CallKind, CapSrc, CheckResult, ConvKind, FnSource, ForKind, IndexKind, LocalId,
+    BinOpKind, CallKind, CapSrc, CheckResult, ConvKind, FnInfo, FnSource, ForKind, IndexKind, LocalId,
     MethodRes, PathRes, PreludeFn, PrimKind, StructLitRes, TryKind, UnOpKind, VarRes,
 };
 
 /// Emit a whole (possibly multi-file) program into one merged unit.
 ///
-/// `files` must be in the same order the checker saw them. The returned
-/// diagnostics are *internal* errors (`E9999`): emit runs only after the
-/// checker reported none, so anything here is a compiler bug rather than a
-/// fault in the script. They are returned instead of panicking because
-/// wscript is an embedding library — a host should survive a compiler bug
-/// with an error, not a crash.
+/// `files` must be in the same order the checker saw them. When any
+/// diagnostic is returned, the unit must not run. There are two kinds:
+///
+/// - `E0280`: a function needs more registers than an instruction can name.
+///   Only the emitter knows the size of a frame, so the checker cannot
+///   report it.
+/// - `E9999`: an *internal* error. Emit runs only after the checker reported
+///   none, so this is a compiler bug rather than a fault in the script. It is
+///   returned instead of panicking because wscript is an embedding library —
+///   a host should survive a compiler bug with an error, not a crash.
 pub fn emit_files(files: &[&SourceFile], res: &CheckResult) -> (CompiledUnit, Vec<Diagnostic>) {
     let mut em = Emitter {
         files,
@@ -51,13 +55,13 @@ pub fn emit_files(files: &[&SourceFile], res: &CheckResult) -> (CompiledUnit, Ve
         consts: Vec::new(),
         const_map: HashMap::new(),
         protos: (0..res.fn_infos.len()).map(|_| None).collect(),
-        ices: Vec::new(),
+        diags: Vec::new(),
     };
     for proto in 0..res.fn_infos.len() {
         em.ensure_proto(proto as u32);
     }
     static NEXT_UNIT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-    let ices = std::mem::take(&mut em.ices);
+    let diags = std::mem::take(&mut em.diags);
     let unit = CompiledUnit {
         id: NEXT_UNIT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
         // Filled by the compile pipeline (which knows the registry).
@@ -82,7 +86,7 @@ pub fn emit_files(files: &[&SourceFile], res: &CheckResult) -> (CompiledUnit, Ve
         // Filled by the compile pipeline (which knows the file layout).
         source_map: Default::default(),
     };
-    (unit, ices)
+    (unit, diags)
 }
 
 #[derive(PartialEq, Eq, Hash)]
@@ -99,9 +103,9 @@ struct Emitter<'a> {
     consts: Vec<Const>,
     const_map: HashMap<ConstKey, u32>,
     protos: Vec<Option<FnProto>>,
-    /// Internal errors: a node the checker should have resolved but did
-    /// not. See [`emit_files`].
-    ices: Vec<Diagnostic>,
+    /// Functions that are too large, and internal errors. See
+    /// [`emit_files`].
+    diags: Vec<Diagnostic>,
 }
 
 impl<'a> Emitter<'a> {
@@ -155,20 +159,20 @@ impl<'a> Emitter<'a> {
     fn emit_fn(&mut self, proto: u32, _params: &[Param], body: FnBody<'a>, span: Span) -> FnProto {
         let info = self.res.fn_infos[proto as usize].clone();
         let n_locals = info.n_locals.max(info.sig.params.len() as u32);
-        let n_caps = info.captures.len() as u16;
+        let n_caps = info.captures.len();
         let mut f = FnEmitter {
             em: self,
             code: CodeBuf::new(span),
-            regs: RegAlloc::new(n_locals as u16, n_caps),
+            regs: RegAlloc::new(n_locals as usize, n_caps),
             captured: info.captured.clone(),
             loops: Vec::new(),
         };
         // Prologue: load capture cells, box captured params.
-        for slot in 0..n_caps {
+        for slot in 0..operand(n_caps) {
             let dst = f.cap_reg(slot);
             f.push(Instr::LoadCapture { dst: dst.0, slot });
         }
-        let n_params = info.sig.params.len() as u16;
+        let n_params = operand(info.sig.params.len());
         for p in 0..n_params {
             if f.captured.contains(&(p as u32)) {
                 let reg = f.local_reg(p as LocalId);
@@ -186,8 +190,12 @@ impl<'a> Emitter<'a> {
             FnBody::Expr(e) => f.emit_into(e, ret),
         }
         f.push(Instr::Ret { src: ret.0 });
-        let n_regs = f.regs.frame_size();
+        let frame = f.regs.frame_size();
         let (code, spans) = f.code.finish(&info.name);
+        let n_regs = frame.unwrap_or_else(|needed| {
+            self.function_too_large(&info, needed);
+            u16::MAX
+        });
         FnProto {
             name: info.name.clone(),
             n_params,
@@ -198,16 +206,33 @@ impl<'a> Emitter<'a> {
                 .captures
                 .iter()
                 .map(|c| match c {
-                    CapSrc::Local(l) => CaptureSrc::Reg(*l as u16),
+                    CapSrc::Local(l) => CaptureSrc::Reg(operand(*l as usize)),
                     CapSrc::Capture(s) => CaptureSrc::Capture(*s),
                 })
                 .collect(),
         }
     }
 
+    /// Report a function whose frame needs `needed` registers, which is more
+    /// than an instruction operand can name.
+    fn function_too_large(&mut self, info: &FnInfo, needed: usize) {
+        let what = match info.source {
+            FnSource::Closure { .. } => "this closure".to_string(),
+            _ => format!("function `{}`", info.name),
+        };
+        self.diags.push(Diagnostic::error(
+            "E0280",
+            info.span,
+            format!(
+                "{what} is too large: it needs {needed} registers, and the limit is {}",
+                u16::MAX
+            ),
+        ));
+    }
+
     /// Record an internal error against `span`.
     fn ice(&mut self, span: Span, what: &str) {
-        self.ices.push(Diagnostic::error(
+        self.diags.push(Diagnostic::error(
             "E9999",
             span,
             format!("internal compiler error: {what} was not resolved"),
@@ -400,7 +425,7 @@ impl<'e, 'a> FnEmitter<'e, 'a> {
     /// must *not* go inside is a value the window's own base depends on —
     /// `emit_call` evaluates a callee before opening the window for its
     /// arguments, not inside it.
-    fn with_window<R>(&mut self, n: u16, f: impl FnOnce(&mut Self, Window) -> R) -> R {
+    fn with_window<R>(&mut self, n: usize, f: impl FnOnce(&mut Self, Window) -> R) -> R {
         self.in_temps(|c| {
             let w = c.regs.window(n);
             f(c, w)
@@ -695,9 +720,9 @@ impl<'e, 'a> FnEmitter<'e, 'a> {
                 }
             }
             ExprKind::StructLit { fields, .. } => self.emit_struct_lit(e, fields, dst),
-            ExprKind::ListLit(items) => self.with_window(items.len() as u16, |c, w| {
+            ExprKind::ListLit(items) => self.with_window(items.len(), |c, w| {
                 for (i, item) in items.iter().enumerate() {
-                    c.emit_into(item, w.at(i as u16));
+                    c.emit_into(item, w.at(i));
                 }
                 c.push(Instr::NewList {
                     dst: dst.0,
@@ -705,15 +730,15 @@ impl<'e, 'a> FnEmitter<'e, 'a> {
                     n: w.len(),
                 });
             }),
-            ExprKind::MapLit(entries) => self.with_window(entries.len() as u16 * 2, |c, w| {
+            ExprKind::MapLit(entries) => self.with_window(entries.len() * 2, |c, w| {
                 for (i, (k, v)) in entries.iter().enumerate() {
-                    c.emit_into(k, w.at(i as u16 * 2));
-                    c.emit_into(v, w.at(i as u16 * 2 + 1));
+                    c.emit_into(k, w.at(i * 2));
+                    c.emit_into(v, w.at(i * 2 + 1));
                 }
                 c.push(Instr::NewMap {
                     dst: dst.0,
                     base: w.base().0,
-                    n: entries.len() as u16,
+                    n: operand(entries.len()),
                 });
             }),
             ExprKind::If { cond, then, else_ } => {
@@ -931,7 +956,7 @@ impl<'e, 'a> FnEmitter<'e, 'a> {
                 }
             },
             Some(PathRes::Variant { def, tag }) => {
-                let (def, tag) = (def.0, *tag as u16);
+                let (def, tag) = (def.0, operand(*tag as usize));
                 // No payload, so there is no window to reserve and the VM
                 // reads no register from `base`.
                 self.push(Instr::NewEnum {
@@ -1491,12 +1516,12 @@ impl<'e, 'a> FnEmitter<'e, 'a> {
                 }
             }
             Some(CallKind::Variant { def, tag }) => {
-                self.with_window(args.len() as u16, |c, w| {
+                self.with_window(args.len(), |c, w| {
                     c.emit_args_into(args, w);
                     c.push(Instr::NewEnum {
                         dst: dst.0,
                         def: def.0,
-                        tag: tag as u16,
+                        tag: operand(tag as usize),
                         base: w.base().0,
                         n: w.len(),
                     });
@@ -1507,7 +1532,7 @@ impl<'e, 'a> FnEmitter<'e, 'a> {
                 // scratch taken after it would sit inside the argument run.
                 let later: Vec<&Expr> = args.iter().collect();
                 let f = self.emit_value_before(callee, &later).reg();
-                self.with_window(args.len() as u16, |c, w| {
+                self.with_window(args.len(), |c, w| {
                     c.emit_args_into(args, w);
                     c.push(Instr::CallValue {
                         dst: dst.0,
@@ -1526,12 +1551,12 @@ impl<'e, 'a> FnEmitter<'e, 'a> {
     /// One argument per window slot, in source order.
     fn emit_args_into(&mut self, args: &[Expr], w: Window) {
         for (i, a) in args.iter().enumerate() {
-            self.emit_into(a, w.at(i as u16));
+            self.emit_into(a, w.at(i));
         }
     }
 
     fn emit_args_call(&mut self, args: &[Expr], dst: Reg, target: CallTarget) {
-        self.with_window(args.len() as u16, |c, w| {
+        self.with_window(args.len(), |c, w| {
             c.emit_args_into(args, w);
             c.push(Instr::Call {
                 dst: dst.0,
@@ -1547,9 +1572,9 @@ impl<'e, 'a> FnEmitter<'e, 'a> {
     /// is the only place their family survives — this is where `println(d)`
     /// becomes `1.5s` instead of `1500000000`.
     fn emit_display_args_call(&mut self, args: &[Expr], dst: Reg, target: CallTarget) {
-        self.with_window(args.len() as u16, |c, w| {
+        self.with_window(args.len(), |c, w| {
             for (i, a) in args.iter().enumerate() {
-                c.emit_display_into(a, w.at(i as u16));
+                c.emit_display_into(a, w.at(i));
             }
             c.push(Instr::Call {
                 dst: dst.0,
@@ -1620,10 +1645,10 @@ impl<'e, 'a> FnEmitter<'e, 'a> {
             self.em.ensure_proto(proto);
         }
         // The receiver is argument 0.
-        self.with_window(args.len() as u16 + 1, |c, w| {
+        self.with_window(args.len() + 1, |c, w| {
             c.emit_into(recv, w.at(0));
             for (i, a) in args.iter().enumerate() {
-                c.emit_into(a, w.at(i as u16 + 1));
+                c.emit_into(a, w.at(i + 1));
             }
             let (dst, base, nargs) = (dst.0, w.base().0, w.len());
             let target = match res {
@@ -1673,12 +1698,14 @@ impl<'e, 'a> FnEmitter<'e, 'a> {
                 .map(|v| v.fields.len())
                 .unwrap_or(0),
         };
-        self.with_window(n_fields as u16, |c, w| {
+        self.with_window(n_fields, |c, w| {
             // Evaluate in source order, placing each value at its declared
             // slot.
             for (i, (_, value)) in fields.iter().enumerate() {
                 match order.get(i) {
-                    Some(&idx) if idx < w.len() => c.emit_into(value, w.at(idx)),
+                    Some(&idx) if usize::from(idx) < n_fields => {
+                        c.emit_into(value, w.at(usize::from(idx)))
+                    }
                     // The checker rejected this field; evaluate it anyway.
                     _ => c.emit_for_effect(value),
                 }
@@ -1697,7 +1724,7 @@ impl<'e, 'a> FnEmitter<'e, 'a> {
                     c.push(Instr::NewEnum {
                         dst,
                         def: def.0,
-                        tag: tag as u16,
+                        tag: operand(tag as usize),
                         base,
                         n,
                     });
@@ -1836,7 +1863,7 @@ impl<'e, 'a> FnEmitter<'e, 'a> {
                             if matches!(p.kind, PatternKind::Wildcard) {
                                 continue;
                             }
-                            self.emit_field_pattern(p, reg, i as u16, fail);
+                            self.emit_field_pattern(p, reg, operand(i), fail);
                         }
                     }
                     VariantPatArgs::Struct { fields, .. } => {

@@ -426,6 +426,16 @@ pub static CODES: &[RegisteredCode] = &[
         "E0271",
         "regenerate the interface with Context::write_interface",
     ),
+    // --------------------------------------------------------- limits
+    exempt(
+        "E0280",
+        "split the function into smaller functions; every local, and every \
+         element of a list or map literal, takes a register, so build large \
+         data in a loop or in parts",
+        "the limits are at 65,535, so a fixture would be 100 KB or more of \
+         repeated text. Covered by `wscript/tests/limits.rs`, which generates \
+         the largest program that fits and one above it.",
+    ),
     // ------------------------------------------------------- internal
     exempt(
         "E9999",
