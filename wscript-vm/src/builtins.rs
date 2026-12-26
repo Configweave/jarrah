@@ -34,6 +34,9 @@ impl Vm {
         args_at: usize,
         nargs: u16,
     ) -> Result<Value, RuntimeError> {
+        if self.memory.is_none() {
+            return self.run_builtin(b, args_at, nargs);
+        }
         let held = self.held();
         let result = self.run_builtin(b, args_at, nargs);
         self.set_held(held);

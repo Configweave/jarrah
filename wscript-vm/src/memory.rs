@@ -248,7 +248,18 @@ fn for_each_child(v: &Value, mut f: impl FnMut(&Value)) {
 impl Vm {
     /// Fault unless `bytes` more fit. Called before a large allocation, so
     /// that one operation cannot go far past the limit.
+    #[inline]
     pub(crate) fn check_room(&mut self, bytes: usize) -> Result<(), RuntimeError> {
+        if self.memory.is_none() {
+            return Ok(());
+        }
+        self.check_room_in_ledger(bytes)
+    }
+
+    /// Out of line, so that the dispatch loop has only the test above.
+    #[cold]
+    #[inline(never)]
+    fn check_room_in_ledger(&mut self, bytes: usize) -> Result<(), RuntimeError> {
         let Some(memory) = &mut self.memory else {
             return Ok(());
         };
@@ -267,6 +278,7 @@ impl Vm {
 
     /// Count `bytes` that a builtin is about to allocate for itself, until
     /// the builtin returns.
+    #[inline]
     pub(crate) fn hold(&mut self, bytes: usize) -> Result<(), RuntimeError> {
         self.check_room(bytes)?;
         if let Some(memory) = &mut self.memory {
@@ -297,10 +309,17 @@ impl Vm {
     }
 
     /// [`Vm::track`] for the value in the stack slot `at`.
+    #[inline]
     pub(crate) fn track_slot(&mut self, at: usize) -> Result<(), RuntimeError> {
         if self.memory.is_none() {
             return Ok(());
         }
+        self.track_slot_in_ledger(at)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn track_slot_in_ledger(&mut self, at: usize) -> Result<(), RuntimeError> {
         let v = self.stack[at].clone();
         self.track(&v)
     }
