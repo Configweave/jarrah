@@ -15,6 +15,8 @@ use wscript_core::value::{Key, Value};
 
 use crate::{RuntimeError, Vm};
 
+const MAX_STRING_BYTES: usize = 64 * 1024 * 1024;
+
 fn none() -> Value {
     Value::new_enum(DEF_OPTION, TAG_NONE, vec![])
 }
@@ -242,21 +244,25 @@ impl Vm {
             }
             Builtin::StrRepeat => {
                 let s = str_arg!(0);
-                let n = int_arg!(1).max(0) as usize;
-                if s.len().saturating_mul(n) > 64 * 1024 * 1024 {
+                let n = usize::try_from(int_arg!(1).max(0)).unwrap_or(usize::MAX);
+                if s.len().saturating_mul(n) > MAX_STRING_BYTES {
                     return Err(self.fault("repeat: resulting string too large"));
                 }
                 Value::Str(Rc::from(s.repeat(n).as_str()))
             }
             Builtin::StrPadLeft | Builtin::StrPadRight => {
                 let s = str_arg!(0);
-                let width = int_arg!(1).max(0) as usize;
+                let width = usize::try_from(int_arg!(1).max(0)).unwrap_or(usize::MAX);
                 let pad = str_arg!(2);
                 let pad_char = pad.chars().next().unwrap_or(' ');
                 let cur = s.chars().count();
                 if cur >= width {
                     Value::Str(s)
                 } else {
+                    let fill_bytes = (width - cur).saturating_mul(pad_char.len_utf8());
+                    if s.len().saturating_add(fill_bytes) > MAX_STRING_BYTES {
+                        return Err(self.fault("pad: resulting string too large"));
+                    }
                     let fill: String = std::iter::repeat_n(pad_char, width - cur).collect();
                     let result = if b == Builtin::StrPadLeft {
                         format!("{fill}{s}")

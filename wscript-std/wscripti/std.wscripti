@@ -46,6 +46,7 @@ mod math {
     fn abs(a0: float) -> float
     fn min(a: float, b: float) -> float
     fn max(a: float, b: float) -> float
+    /// Clamp to [lo, hi]. Reversed bounds collapse to lo. NaN propagates.
     fn clamp(x: float, lo: float, hi: float) -> float
     fn floor(a0: float) -> float
     fn ceil(a0: float) -> float
@@ -79,7 +80,7 @@ mod math {
     fn isignum(a0: int) -> int
     /// Uniform float in [0, 1)
     fn rand() -> float
-    /// Uniform int in [a, b) — empty ranges return a
+    /// Random int in [a, b) for any int bounds. Empty ranges return a.
     fn rand_range(a: int, b: int) -> int
 }
 
@@ -110,9 +111,11 @@ mod fs {
 
 /// Command execution and environment (capability: process control)
 mod process {
-    /// Run a command to completion; Err on spawn failure
+    /// Run with this module's environment overrides. Err on spawn failure.
     fn run(cmd: string, args: List[string]) -> Result[Output, string]
+    /// Read the module override or fall back to the host environment.
     fn env(a0: string) -> Option[string]
+    /// Override env and run in this module only. Invalid keys or NUL bytes fault.
     fn set_env(key: string, value: string)
     fn cwd() -> Result[string, string]
     /// Arguments passed after the script path on the command line

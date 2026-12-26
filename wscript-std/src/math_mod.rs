@@ -44,8 +44,13 @@ pub fn math() -> Module {
     m.fn_("abs", |x: f64| x.abs());
     m.fn_named("min", ["a", "b"], |a: f64, b: f64| a.min(b));
     m.fn_named("max", ["a", "b"], |a: f64, b: f64| a.max(b));
+    m.doc_next("Clamp to [lo, hi]. Reversed bounds collapse to lo. NaN propagates.");
     m.fn_named("clamp", ["x", "lo", "hi"], |x: f64, lo: f64, hi: f64| {
-        x.clamp(lo, hi)
+        if lo.is_nan() || hi.is_nan() {
+            f64::NAN
+        } else {
+            x.clamp(lo, hi.max(lo))
+        }
     });
     m.fn_("floor", |x: f64| x.floor());
     m.fn_("ceil", |x: f64| x.ceil());
@@ -94,13 +99,12 @@ pub fn math() -> Module {
     // randomness
     m.doc_next("Uniform float in [0, 1)");
     m.fn_("rand", || (next_u64() >> 11) as f64 / (1u64 << 53) as f64);
-    m.doc_next("Uniform int in [a, b) — empty ranges return a");
+    m.doc_next("Random int in [a, b) for any int bounds. Empty ranges return a.");
     m.fn_named("rand_range", ["a", "b"], |a: i64, b: i64| {
         if b <= a {
             a
         } else {
-            let span = (b - a) as u64;
-            a + (next_u64() % span) as i64
+            a.wrapping_add_unsigned(next_u64() % b.abs_diff(a))
         }
     });
     m

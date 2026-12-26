@@ -10,6 +10,10 @@ Pure numerics (always safe). Import with `use math`, then `math::abs(x)`.
 | Constants | `PI E TAU INF NAN` |
 | Random | `rand() -> float` in \[0,1); `rand_range(a, b) -> int` in \[a,b) |
 
+`clamp` and `iclamp` treat an upper bound below the lower bound as equal to the lower bound. `clamp` returns NaN if any argument is NaN.
+
+`rand_range` accepts any two `int` bounds and returns `a` when `b <= a`.
+
 ## Related
 
 - [Modules & use](../references/concept_modules.md)
