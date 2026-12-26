@@ -29,6 +29,7 @@ use wscript_core::bytecode::{
 use wscript_core::defs::{self, Factor};
 use wscript_core::diag::Diagnostic;
 use wscript_core::span::Span;
+use wscript_core::types::Type;
 
 use crate::ast::*;
 use crate::check::{
