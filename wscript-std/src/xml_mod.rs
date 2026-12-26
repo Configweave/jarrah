@@ -557,10 +557,7 @@ mod tests {
     #[test]
     fn write_rejects_bad_element_names() {
         for name in ["a><b", "", "1", "-a", "a b", "a/", "@attrs", "#text"] {
-            assert_write_err(
-                &map(&[(name, text("1"))]),
-                "not a valid XML element name",
-            );
+            assert_write_err(&map(&[(name, text("1"))]), "not a valid XML element name");
         }
         assert_write_err(
             &map(&[("r", map(&[("a><b", text("1"))]))]),
