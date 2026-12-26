@@ -222,7 +222,7 @@ struct LoadedFile {
 /// Compile a script that may import other script files (`use helpers` /
 /// `use "./sub/x.wscript" as x`). The whole import graph is compiled
 /// into ONE merged unit: spans live in a global address space described
-/// by `unit.source_map`, and the VM stays single-unit. Cycles between
+/// by `unit.source_map`, and no call leaves the unit. Cycles between
 /// files are allowed (no top-level statements ⇒ no initialization
 /// order); only the ENTRY file's fns are exported to the host.
 pub fn compile_entry(
@@ -303,6 +303,7 @@ pub fn compile_entry(
             });
         }
         unit.source_map = source_map;
+        unit.registry = registry.fingerprint();
         Ok(Compiled {
             unit,
             warnings: diags,

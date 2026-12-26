@@ -9,8 +9,12 @@
 //! into the persistent environment and printed. Bindings are passed back
 //! into later lines as function parameters.
 //!
-//! Known limitation (documented): values containing *functions* (and `dyn`
-//! values) do not survive across lines — proto indices are per-compilation.
+//! All lines run on one `Vm`: a function value runs in the unit that made
+//! it, so a struct with a `fn` or `dyn` field works on later lines only
+//! while that unit stays loaded.
+//!
+//! Known limitation (documented): a binding whose own type is a function or
+//! `dyn` type is not kept.
 
 use std::process::ExitCode;
 
@@ -41,6 +45,7 @@ pub fn run(project: Project) -> ExitCode {
     }
     let defs = project.session.registry().defs.clone();
     let mut repl = Repl {
+        vm: wscript::Vm::new(project.session.context()),
         session: project.session,
         items: String::new(),
         bindings: Vec::new(),
@@ -73,6 +78,8 @@ pub fn run(project: Project) -> ExitCode {
             ":clear" => {
                 repl.items.clear();
                 repl.bindings.clear();
+                // No binding is left to call into the earlier lines' units.
+                repl.vm = wscript::Vm::new(repl.session.context());
                 println!("cleared");
                 continue;
             }
@@ -169,6 +176,8 @@ fn open_delims(src: &str) -> i32 {
 
 struct Repl {
     session: Session,
+    /// Holds the unit of every line so far; see the module docs.
+    vm: wscript::Vm,
     items: String,
     bindings: Vec<(String, String, Value)>,
     /// Def table from the most recent successful compile — script-declared
@@ -352,8 +361,8 @@ impl Repl {
                 return None;
             }
         };
-        let mut vm = wscript::Vm::new(self.session.context());
-        match vm.call_values(&compiled.unit, "__line", self.args()) {
+        let args = self.args();
+        match self.vm.call_values(&compiled.unit, "__line", args) {
             Ok(value) => Some(value),
             // process::exit in the REPL: report, keep the session alive.
             Err(wscript::Error::Runtime(e)) if e.exit_code.is_some() => {
@@ -385,8 +394,8 @@ fn starts_item(input: &str) -> bool {
 }
 
 /// Types whose surface syntax can round-trip through a generated
-/// signature. Function and dyn values cannot persist across compilations
-/// (proto/vtable indices are per-unit).
+/// signature. A bare function or `dyn` type is left out; a named type with
+/// such a field is not.
 fn nameable(t: &wscript::Type) -> bool {
     use wscript::Type;
     match t {
