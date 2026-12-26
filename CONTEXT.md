@@ -236,7 +236,8 @@ Charged at control-transfer points rather than per instruction, so exhaustion
 surfaces at the end of the current straight-line run. Structural operations
 (deep equality, clone, display) additionally charge per value visited, and an
 operator or builtin that copies a string, list or map charges 1 for each byte or
-element, before it makes the copy.
+element, before it makes the copy. A search of a list, `count` and `sum` charge 1
+for each element that they look at.
 
 **Memory limit** — an optional number of bytes that the values of scripts may
 take (`VmConfig::memory_limit`). The VM keeps a **ledger** with an entry for each

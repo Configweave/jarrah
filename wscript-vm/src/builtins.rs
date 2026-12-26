@@ -424,11 +424,12 @@ impl Vm {
                 Value::Unit
             }
             Builtin::ListSumInt => {
-                let snapshot = self.list_snapshot(&args[0])?;
+                let items = list_arg!(0).borrow();
+                self.charge_fuel(items.len())?;
                 let mut acc: i64 = 0;
-                for item in snapshot {
+                for item in items.iter() {
                     match item {
-                        Value::Int(n) => acc = acc.wrapping_add(n),
+                        Value::Int(n) => acc = acc.wrapping_add(*n),
                         other => {
                             return Err(self.fault(format!(
                                 "type confusion: sum over {} elements",
@@ -440,9 +441,10 @@ impl Vm {
                 Value::Int(acc)
             }
             Builtin::ListSumFloat => {
-                let snapshot = self.list_snapshot(&args[0])?;
+                let items = list_arg!(0).borrow();
+                self.charge_fuel(items.len())?;
                 let mut acc: f64 = 0.0;
-                for item in snapshot {
+                for item in items.iter() {
                     match item {
                         Value::Float(f) => acc += f,
                         other => {
@@ -649,8 +651,9 @@ impl Vm {
 
     // ------------------------------------ builtins that call script code
     //
-    // One method for each, see `call_leaf_builtin`. They work on a snapshot
-    // of the receiver, because the script code can change it.
+    // One method for each, see `call_leaf_builtin`. The script code can change
+    // the receiver, so none of them keeps it borrowed. The searches and `count`
+    // read it by index ([`Vm::list_item`]), the others work on a snapshot.
 
     fn str_arg(&self, v: &Value) -> Result<Rc<str>, RuntimeError> {
         match v {
@@ -671,6 +674,17 @@ impl Vm {
         let list = self.list_arg(v)?;
         self.charge_elements(list.borrow().len())?;
         Ok(list.borrow().clone())
+    }
+
+    /// The element at `i`, or `None` at the end of the list. A walk with this
+    /// sees what script code does to the list meanwhile, as a `for` loop does,
+    /// and it pays only for the elements that it reaches.
+    fn list_item(&mut self, list: &Value, i: usize) -> Result<Option<Value>, RuntimeError> {
+        let item = self.list_arg(list)?.borrow().get(i).cloned();
+        if item.is_some() {
+            self.charge_fuel(1)?;
+        }
+        Ok(item)
     }
 
     /// Like [`Vm::list_snapshot`], for the entries of a map.
@@ -799,10 +813,12 @@ impl Vm {
 
     /// Index of the first element of `args[0]` that equals `args[1]`.
     fn list_index_of(&mut self, args: &[Value]) -> Result<Option<usize>, RuntimeError> {
-        for (i, item) in self.list_snapshot(&args[0])?.iter().enumerate() {
-            if self.value_eq(item, &args[1])? {
+        let mut i = 0;
+        while let Some(item) = self.list_item(&args[0], i)? {
+            if self.value_eq(&item, &args[1])? {
                 return Ok(Some(i));
             }
+            i += 1;
         }
         Ok(None)
     }
@@ -860,10 +876,12 @@ impl Vm {
         undecided: bool,
         args: &[Value],
     ) -> Result<Value, RuntimeError> {
-        for item in self.list_snapshot(&args[0])? {
+        let mut i = 0;
+        while let Some(item) = self.list_item(&args[0], i)? {
             if self.call_predicate(name, &args[1], vec![item])? != undecided {
                 return Ok(Value::Bool(!undecided)); // short-circuit
             }
+            i += 1;
         }
         Ok(Value::Bool(undecided))
     }
@@ -874,20 +892,24 @@ impl Vm {
         name: &str,
         args: &[Value],
     ) -> Result<Option<(usize, Value)>, RuntimeError> {
-        for (i, item) in self.list_snapshot(&args[0])?.into_iter().enumerate() {
+        let mut i = 0;
+        while let Some(item) = self.list_item(&args[0], i)? {
             if self.call_predicate(name, &args[1], vec![item.clone()])? {
                 return Ok(Some((i, item)));
             }
+            i += 1;
         }
         Ok(None)
     }
 
     fn list_count(&mut self, args: &[Value]) -> Result<Value, RuntimeError> {
         let mut n: i64 = 0;
-        for item in self.list_snapshot(&args[0])? {
+        let mut i = 0;
+        while let Some(item) = self.list_item(&args[0], i)? {
             if self.call_predicate("count", &args[1], vec![item])? {
                 n += 1;
             }
+            i += 1;
         }
         Ok(Value::Int(n))
     }
