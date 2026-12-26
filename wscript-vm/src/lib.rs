@@ -107,6 +107,8 @@ struct UnitState {
 }
 
 struct Frame {
+    /// Index into [`Vm::units`] of the unit that `proto` belongs to.
+    unit: u32,
     proto: u32,
     /// Absolute stack index of register 0.
     base: usize,
@@ -146,6 +148,11 @@ pub struct Vm {
     host_fns: Vec<Arc<dyn HostCallable>>,
     units: Vec<UnitState>,
     unit_ids: HashMap<u64, usize>,
+    /// [`Registry::fingerprint`] of the registry this was built from.
+    registry: u64,
+    /// The unit of the topmost frame, kept here so the dispatch loop does
+    /// not read it from the frame. [`Vm::push_frame`],
+    /// [`Transfer::transfer_out`] and [`Vm::unwind`] maintain it.
     cur_unit: usize,
     stack: Vec<Value>,
     frames: Vec<Frame>,
@@ -190,6 +197,7 @@ impl Vm {
             host_fns: registry.host_fns.iter().map(|e| e.imp.clone()).collect(),
             units: Vec::new(),
             unit_ids: HashMap::new(),
+            registry: registry.fingerprint(),
             cur_unit: 0,
             stack: Vec::new(),
             frames: Vec::new(),
@@ -249,9 +257,19 @@ impl Vm {
     }
 
     /// Load (or find the cached copy of) a compiled unit.
-    pub fn load(&mut self, unit: &CompiledUnit) -> usize {
+    ///
+    /// Fails when the unit was compiled against other host registrations
+    /// than this `Vm` was built from: its host calls are indices, and here
+    /// they would name other functions.
+    pub fn load(&mut self, unit: &CompiledUnit) -> Result<usize, RuntimeError> {
         if let Some(&idx) = self.unit_ids.get(&unit.id) {
-            return idx;
+            return Ok(idx);
+        }
+        if unit.registry != self.registry {
+            return Err(self.fault(
+                "the unit was compiled against a context with other host registrations \
+                 than the context of this Vm",
+            ));
         }
         let consts = unit.consts.iter().map(Value::from_const).collect();
         let idx = self.units.len();
@@ -260,7 +278,7 @@ impl Vm {
             consts,
         });
         self.unit_ids.insert(unit.id, idx);
-        idx
+        Ok(idx)
     }
 
     /// Call a function by proto index with already-converted values. The
@@ -271,17 +289,12 @@ impl Vm {
         proto: u32,
         args: Vec<Value>,
     ) -> Result<Value, RuntimeError> {
-        let unit_idx = self.load(unit);
-        self.cur_unit = unit_idx;
+        let unit_idx = self.load(unit)?;
         let entry_depth = self.frames.len();
-        self.push_frame(proto, usize::MAX, None, Args::Values(&args))?;
+        self.push_frame(unit_idx, proto, usize::MAX, None, Args::Values(&args))?;
         let result = self.execute(entry_depth);
         if result.is_err() {
-            // Unwind frames left behind by the fault.
-            while self.frames.len() > entry_depth {
-                let f = self.frames.pop().unwrap();
-                self.stack.truncate(f.base);
-            }
+            self.unwind(entry_depth);
         }
         result
     }
@@ -323,12 +336,46 @@ impl Vm {
         }
     }
 
-    /// Push a call frame for `proto` on top of the register stack, with
-    /// `args` copied into its leading registers. The one place a script
-    /// frame comes into existence, so the one place the recursion guard
-    /// has to be checked.
+    /// Drop the frames above `depth`, left behind by a fault.
+    fn unwind(&mut self, depth: usize) {
+        while self.frames.len() > depth {
+            let f = self.frames.pop().unwrap();
+            self.stack.truncate(f.base);
+        }
+        if let Some(f) = self.frames.last() {
+            self.cur_unit = f.unit as usize;
+        }
+    }
+
+    /// Index of the unit with this id, for a value that carries one. The
+    /// running unit is nearly always the answer, so it is tried first.
+    fn unit_index(&self, id: u64) -> Result<usize, RuntimeError> {
+        if self.units[self.cur_unit].unit.id == id {
+            return Ok(self.cur_unit);
+        }
+        self.unit_ids.get(&id).copied().ok_or_else(|| {
+            self.fault("cannot call a function value of a unit that this Vm has not loaded")
+        })
+    }
+
+    /// Push a frame for a closure, in the unit that made it.
+    fn push_closure(
+        &mut self,
+        c: Rc<Closure>,
+        ret_slot: usize,
+        args: Args<'_>,
+    ) -> Result<(), RuntimeError> {
+        let unit = self.unit_index(c.unit)?;
+        self.push_frame(unit, c.proto, ret_slot, Some(c), args)
+    }
+
+    /// Push a call frame for `proto` of `unit` (an index into
+    /// [`Vm::units`]) on top of the register stack, with `args` copied into
+    /// its leading registers. The one place a script frame comes into
+    /// existence, so the one place the recursion guard has to be checked.
     fn push_frame(
         &mut self,
+        unit: usize,
         proto: u32,
         ret_slot: usize,
         closure: Option<Rc<Closure>>,
@@ -338,7 +385,7 @@ impl Vm {
             return Err(self.fault("stack overflow: too many nested calls"));
         }
         let base = self.stack_top();
-        let n_regs = self.units[self.cur_unit].unit.protos[proto as usize].n_regs as usize;
+        let n_regs = self.units[unit].unit.protos[proto as usize].n_regs as usize;
         // A proto always has registers for its own parameters, so the max
         // only bites if a caller passes more arguments than the callee
         // declares — impossible from checked bytecode and rejected at the
@@ -361,7 +408,9 @@ impl Vm {
                 }
             }
         }
+        self.cur_unit = unit;
         self.frames.push(Frame {
+            unit: unit as u32,
             proto,
             base,
             pc: 0,
@@ -381,7 +430,7 @@ impl Vm {
         match f {
             Value::Closure(c) => {
                 let entry_depth = self.frames.len();
-                self.push_frame(c.proto, usize::MAX, Some(c.clone()), Args::Values(&args))?;
+                self.push_closure(c.clone(), usize::MAX, Args::Values(&args))?;
                 self.execute(entry_depth)
             }
             other => Err(self.fault(format!("cannot call a {} value", other.kind_name()))),
@@ -402,10 +451,7 @@ impl Vm {
         let entry_depth = self.frames.len();
         let result = self.call_function(f, args);
         if result.is_err() {
-            while self.frames.len() > entry_depth {
-                let fr = self.frames.pop().unwrap();
-                self.stack.truncate(fr.base);
-            }
+            self.unwind(entry_depth);
         }
         self.reentry_depth -= 1;
         result
@@ -417,7 +463,13 @@ impl Vm {
         args: Vec<Value>,
     ) -> Result<Value, RuntimeError> {
         let entry_depth = self.frames.len();
-        self.push_frame(proto, usize::MAX, None, Args::Values(&args))?;
+        self.push_frame(
+            self.cur_unit,
+            proto,
+            usize::MAX,
+            None,
+            Args::Values(&args),
+        )?;
         self.execute(entry_depth)
     }
 
@@ -440,19 +492,22 @@ impl Vm {
     }
 
     pub(crate) fn fault(&self, message: impl Into<String>) -> RuntimeError {
-        // NOTE: all frames are resolved against `self.cur_unit`. v1 only ever
-        // executes within a single unit (`cur_unit` is set once on entry and
-        // closures carry a proto but no unit), so this is correct. A future
-        // cross-unit call chain would need a per-frame unit index on `Frame`.
+        // The host renders spans with the source map of the unit it called,
+        // so a frame of another unit gets no span rather than a wrong one.
+        let entry_unit = self.frames.first().map(|f| f.unit);
         let trace: Vec<TraceFrame> = self
             .frames
             .iter()
             .rev()
             .map(|f| {
-                let proto = &self.units[self.cur_unit].unit.protos[f.proto as usize];
+                let proto = &self.units[f.unit as usize].unit.protos[f.proto as usize];
                 TraceFrame {
                     function: proto.name.clone(),
-                    span: proto.spans.get(f.pc.saturating_sub(1)).copied(),
+                    span: proto
+                        .spans
+                        .get(f.pc.saturating_sub(1))
+                        .copied()
+                        .filter(|_| Some(f.unit) == entry_unit),
                 }
             })
             .collect();
@@ -718,8 +773,9 @@ impl Vm {
                                 at: args_at,
                                 n: nargs as usize,
                             };
-                            transfer
-                                .transfer_into(self, |vm| vm.push_frame(p, ret_slot, None, args))?;
+                            transfer.transfer_into(self, |vm| {
+                                vm.push_frame(vm.cur_unit, p, ret_slot, None, args)
+                            })?;
                         }
                         CallTarget::Host(h) => {
                             let host_args: Vec<Value> = (0..nargs as usize)
@@ -762,7 +818,7 @@ impl Vm {
                         n: nargs as usize,
                     };
                     transfer.transfer_into(self, |vm| match callee {
-                        Value::Closure(c) => vm.push_frame(c.proto, ret_slot, Some(c), args),
+                        Value::Closure(c) => vm.push_closure(c, ret_slot, args),
                         other => {
                             Err(vm.fault(format!("cannot call a {} value", other.kind_name())))
                         }
@@ -784,14 +840,15 @@ impl Vm {
                                 recv.kind_name()
                             )));
                         };
-                        let target = vm.units[vm.cur_unit].unit.vtables[d.vtable as usize].targets
-                            [slot as usize];
-                        let CallTarget::Proto(p) = target else {
+                        let unit = vm.unit_index(d.unit)?;
+                        let targets = &vm.units[unit].unit.vtables[d.vtable as usize].targets;
+                        let Some(&CallTarget::Proto(p)) = targets.get(slot as usize) else {
                             return Err(vm.fault("invalid vtable entry"));
                         };
                         // Unwrap the receiver for the concrete method.
                         vm.stack[args_at] = d.inner.clone();
                         vm.push_frame(
+                            unit,
                             p,
                             ret_slot,
                             None,
@@ -1065,7 +1122,11 @@ impl Vm {
                             }
                         }
                     }
-                    reg!(base, dst) = Value::Closure(Rc::new(Closure { proto, captures }));
+                    reg!(base, dst) = Value::Closure(Rc::new(Closure {
+                        unit: self.units[self.cur_unit].unit.id,
+                        proto,
+                        captures,
+                    }));
                 }
                 Instr::LoadCapture { dst, slot } => {
                     let frame = self.frames.last().unwrap();
@@ -1080,7 +1141,11 @@ impl Vm {
 
                 Instr::MakeDyn { dst, src, vt } => {
                     let inner = reg!(base, src).clone();
-                    reg!(base, dst) = Value::Dyn(Rc::new(DynObj { vtable: vt, inner }));
+                    reg!(base, dst) = Value::Dyn(Rc::new(DynObj {
+                        unit: self.units[self.cur_unit].unit.id,
+                        vtable: vt,
+                        inner,
+                    }));
                 }
 
                 Instr::Fault { code } => {
@@ -1235,6 +1300,11 @@ impl<const METERED: bool> Transfer<METERED> {
         self.charge(vm)?;
         let frame = vm.frames.pop().unwrap();
         vm.stack.truncate(frame.base);
+        if let Some(caller) = vm.frames.last() {
+            // Also for the native code that a nested loop returns to: it
+            // runs on behalf of the caller's unit.
+            vm.cur_unit = caller.unit as usize;
+        }
         if vm.frames.len() == entry_depth {
             return Ok(Some(v));
         }

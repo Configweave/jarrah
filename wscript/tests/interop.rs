@@ -839,3 +839,155 @@ fn missing_path_import_is_reported() {
         failure.diags
     );
 }
+
+// ------------------------------------- units and values that change place
+
+/// A context with one module `name` holding one function `f`.
+fn ctx_with(module: &str, f: &str, factor: i64) -> Context {
+    let mut m = Module::new(module);
+    m.fn_(f, move |x: i64| x * factor);
+    Context::new().module(m)
+}
+
+fn call_int(vm: &mut Vm, unit: &wscript::CompiledUnit, name: &str, args: Vec<Value>) -> i64 {
+    match vm.call_values(unit, name, args) {
+        Ok(Value::Int(n)) => n,
+        other => panic!("`{name}`: expected an int, got {other:?}"),
+    }
+}
+
+/// Host calls are indices into the registry of the compiling context, so
+/// on another context they name another function, or none.
+#[test]
+fn a_unit_does_not_run_on_a_vm_of_another_context() {
+    let a = ctx_with("a", "safe", 1);
+    let b = ctx_with("b", "secret", 1000);
+    let unit = a
+        .compile("use a\nfn main() -> int { a::safe(7) }")
+        .unwrap();
+
+    for other in [&b, &Context::new()] {
+        let mut vm = Vm::new(other);
+        let err = vm.call_unit::<_, i64>(&unit, "main", ()).unwrap_err();
+        assert!(matches!(err, Error::Runtime(_)), "{err}");
+        assert!(err.to_string().contains("other host registrations"), "{err}");
+
+        let handle = unit.fn_handle::<(), i64>("main").unwrap();
+        assert!(handle.call(&mut vm, ()).is_err());
+
+        // The refused unit leaves the Vm usable.
+        let own = other.compile("fn main() -> int { 3 }").unwrap();
+        assert_eq!(call_int(&mut vm, &own, "main", vec![]), 3);
+    }
+}
+
+/// A host may build its context once per thread; the units are the same.
+#[test]
+fn a_unit_runs_on_a_context_with_the_same_registrations() {
+    let unit = ctx_with("a", "safe", 1)
+        .compile("use a\nfn main() -> int { a::safe(7) }")
+        .unwrap();
+    let mut vm = Vm::new(&ctx_with("a", "safe", 1));
+    assert_eq!(call_int(&mut vm, &unit, "main", vec![]), 7);
+}
+
+/// Function numbers and constants of the two units differ on purpose: a
+/// call that runs in the wrong unit gives another result.
+const MAKER: &str = "\
+    use cbs\n\
+    trait Scale { fn scale(self, x: int) -> int }\n\
+    struct By { n: int }\n\
+    impl Scale for By { fn scale(self, x: int) -> int { times(x, self.n) } }\n\
+    fn times(x: int, n: int) -> int { x * n }\n\
+    fn inc() -> fn(int) -> int { |x: int| x + 1 }\n\
+    fn adder(n: int) -> fn(int) -> int { |x: int| { let s = \"four\"\n times(x + n, 1) + s.len() - 4 } }\n\
+    fn div() -> fn(int) -> int { |x: int| 1 / x }\n\
+    fn by(n: int) -> dyn Scale { By { n: n } }\n\
+    fn wrap(f: fn(int) -> int) -> fn(int) -> int { |x: int| f(x) * 10 }\n\
+    fn main() {}";
+
+const USER: &str = "\
+    use cbs\n\
+    trait Scale { fn scale(self, x: int) -> int }\n\
+    fn wrong_a(x: int) -> int { 5000 }\n\
+    fn wrong_b(x: int) -> int { 6000 }\n\
+    fn tail(x: int) -> int { let s = \"seven..\"\n x * 100 + s.len() }\n\
+    fn apply(f: fn(int) -> int, x: int) -> int { tail(f(x)) }\n\
+    fn mapped(f: fn(int) -> int) -> int { tail([1, 2, 3].map(f).fold(0, |a, x| a + x)) }\n\
+    fn hosted(f: fn(int) -> int) -> int { tail(cbs::apply_twice(f, 1)) }\n\
+    fn caught(f: fn(int) -> int) -> int { tail(cbs::call_or(|x| f(x - 1), 9)) }\n\
+    fn scaled(d: dyn Scale, x: int) -> int { tail(d.scale(x)) }\n\
+    fn square() -> fn(int) -> int { |x: int| x * x }\n\
+    fn wrong_c(x: int) -> int { 7000 }\n\
+    fn wrong_d(x: int) -> int { 8000 }\n\
+    fn main() {}";
+
+/// Each result ends in `tail`, a function of the calling unit that uses a
+/// constant of it, so it also shows that the call came back to that unit.
+#[test]
+fn a_function_value_runs_in_the_unit_that_made_it() {
+    let ctx = Context::new().module(callback_module());
+    let maker = ctx.compile(MAKER).unwrap();
+    let user = ctx.compile(USER).unwrap();
+    let mut vm = Vm::new(&ctx);
+    let make = |vm: &mut Vm, unit, name, args| vm.call_values(unit, name, args).unwrap();
+
+    let inc = make(&mut vm, &maker, "inc", vec![]);
+    let adder = make(&mut vm, &maker, "adder", vec![Value::Int(10)]);
+    let args = vec![inc.clone(), Value::Int(5)];
+    assert_eq!(call_int(&mut vm, &user, "apply", args), 607);
+    let args = vec![adder.clone(), Value::Int(5)];
+    assert_eq!(call_int(&mut vm, &user, "apply", args), 1507);
+
+    // From a builtin, and from a host function.
+    assert_eq!(call_int(&mut vm, &user, "mapped", vec![inc.clone()]), 907);
+    assert_eq!(call_int(&mut vm, &user, "hosted", vec![adder]), 2107);
+
+    // Both directions in one call: `wrap` of the maker calls the user's
+    // closure, and the user calls the result.
+    let square = make(&mut vm, &user, "square", vec![]);
+    let wrapped = make(&mut vm, &maker, "wrap", vec![square]);
+    let args = vec![wrapped, Value::Int(3)];
+    assert_eq!(call_int(&mut vm, &user, "apply", args), 9007);
+
+    // A `dyn` value finds its methods by number too.
+    let by = make(&mut vm, &maker, "by", vec![Value::Int(4)]);
+    let args = vec![by, Value::Int(2)];
+    assert_eq!(call_int(&mut vm, &user, "scaled", args), 807);
+}
+
+/// The host function catches a fault raised in the other unit, and the
+/// calling unit goes on in its own code.
+#[test]
+fn a_caught_fault_of_another_unit_returns_to_the_calling_unit() {
+    let ctx = Context::new().module(callback_module());
+    let maker = ctx.compile(MAKER).unwrap();
+    let user = ctx.compile(USER).unwrap();
+    let mut vm = Vm::new(&ctx);
+    let div = vm.call_values(&maker, "div", vec![]).unwrap();
+    assert_eq!(call_int(&mut vm, &user, "caught", vec![div.clone()]), 907);
+
+    // Uncaught, the trace names the right functions. Only the frames of
+    // the unit that the host called have a span: its source map is the one
+    // that the host renders with.
+    let Err(Error::Runtime(e)) = vm.call_values(&user, "apply", vec![div, Value::Int(0)]) else {
+        panic!("expected a runtime fault");
+    };
+    assert_eq!(e.message, "division by zero");
+    assert!(e.trace[0].function.starts_with("<closure"), "{e:?}");
+    assert!(e.trace[0].span.is_none(), "{e:?}");
+    assert_eq!(e.trace[1].function, "apply");
+    assert!(e.trace[1].span.is_some(), "{e:?}");
+}
+
+#[test]
+fn a_function_value_of_an_unloaded_unit_is_a_fault() {
+    let ctx = Context::new().module(callback_module());
+    let maker = ctx.compile(MAKER).unwrap();
+    let user = ctx.compile(USER).unwrap();
+    let inc = Vm::new(&ctx).call_values(&maker, "inc", vec![]).unwrap();
+    let err = Vm::new(&ctx)
+        .call_values(&user, "apply", vec![inc, Value::Int(5)])
+        .unwrap_err();
+    assert!(err.to_string().contains("has not loaded"), "{err}");
+}

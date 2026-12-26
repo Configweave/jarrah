@@ -114,6 +114,11 @@ pub struct EnumInstance {
 
 #[derive(Debug)]
 pub struct Closure {
+    /// [`CompiledUnit::id`](crate::bytecode::CompiledUnit::id) of the unit
+    /// that `proto` indexes into. A value can reach code of another unit
+    /// (the host passes it on), where the bare number names another
+    /// function.
+    pub unit: u64,
     pub proto: u32,
     pub captures: Vec<Rc<RefCell<Value>>>,
 }
@@ -134,6 +139,8 @@ impl fmt::Debug for OpaqueCell {
 
 #[derive(Debug)]
 pub struct DynObj {
+    /// Id of the unit that `vtable` indexes into; see [`Closure::unit`].
+    pub unit: u64,
     pub vtable: u32,
     pub inner: Value,
 }

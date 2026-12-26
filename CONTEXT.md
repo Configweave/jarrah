@@ -155,7 +155,14 @@ by the checker. _Avoid_: "header", "stub".
 
 **Compiled unit** — the output of compilation and everything a VM needs to run:
 protos, constants, def table, vtables, impl maps. `Send + Sync` by construction
-(no `Rc`), so one compilation can feed many per-thread VMs.
+(no `Rc`), so one compilation can feed many per-thread VMs. Proto and vtable
+numbers mean something only inside their unit, so a closure or `dyn` value carries
+the id of the unit that made it and a call switches to that unit.
+
+**Registry fingerprint** (`Registry::fingerprint`) — a hash of the host functions
+and host types in registration order, stored in each compiled unit. A VM refuses
+a unit whose fingerprint is not its own. Contexts built by the same registrations
+have the same fingerprint. _Avoid_: "registry id" — it does not name one registry.
 
 **Proto** (`FnProto`) — a compiled function body: code, a span per instruction,
 parameter count, total register-file size (`n_regs`) and its capture sources.

@@ -60,6 +60,8 @@ pub fn emit_files(files: &[&SourceFile], res: &CheckResult) -> (CompiledUnit, Ve
     let ices = std::mem::take(&mut em.ices);
     let unit = CompiledUnit {
         id: NEXT_UNIT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+        // Filled by the compile pipeline (which knows the registry).
+        registry: 0,
         protos: em
             .protos
             .into_iter()

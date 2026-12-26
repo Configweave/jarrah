@@ -592,7 +592,7 @@ mod tests {
             panic!("test script failed to compile: {d:?}");
         });
         let mut vm = Vm::new(&registry, VmConfig::default());
-        vm.load(&compiled.unit);
+        vm.load(&compiled.unit).unwrap();
         (vm, compiled.unit)
     }
 
