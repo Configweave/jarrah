@@ -446,7 +446,7 @@ fn lsp_honors_the_manifest_src_roots() {
         "the fixture is clean in the editor, as it is in `wscript check`: {diags}"
     );
 
-    // helper::double(21) points to the whole function in scripts/helper.wscript.
+    // helper::double(21) points to the signature in scripts/helper.wscript.
     let position = r#""position":{"line":5,"character":14}"#;
     let id = lsp.request(
         "textDocument/definition",
@@ -456,7 +456,7 @@ fn lsp_honors_the_manifest_src_roots() {
     assert!(
         def.contains(&format!("{root_uri}/scripts/helper.wscript"))
             && def.contains(r#""start":{"character":0,"line":0}"#)
-            && def.contains(r#""end":{"character":34,"line":0}"#),
+            && def.contains(r#""end":{"character":24,"line":0}"#),
         "expected the definition of double in helper.wscript: {def}"
     );
 
