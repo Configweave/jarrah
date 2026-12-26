@@ -617,7 +617,27 @@ impl<'e, 'a> FnEmitter<'e, 'a> {
         self.code.set_span(saved_span);
     }
 
+    /// The operand of `e` that runs first, when it never yields a value:
+    /// the `return` of `(return).len()`. The checker records no lowering
+    /// for `e` then, because nothing of `e` after that operand runs.
+    fn diverging_operand<'x>(&self, e: &'x Expr) -> Option<&'x Expr> {
+        let first = match &e.kind {
+            ExprKind::Unary { expr, .. } => expr,
+            ExprKind::Binary { lhs, .. } => lhs,
+            ExprKind::Call { callee, .. } => callee,
+            ExprKind::MethodCall { recv, .. } => recv,
+            ExprKind::Field { obj, .. } | ExprKind::Index { obj, .. } => obj,
+            ExprKind::Try(inner) => inner,
+            _ => return None,
+        };
+        let diverges = matches!(self.em.res.types.get(&first.id), Some(Type::Never));
+        (diverges && self.em.res.lowering(e.id).is_none()).then_some(first)
+    }
+
     fn emit_into_inner(&mut self, e: &Expr, dst: Reg) {
+        if let Some(first) = self.diverging_operand(e) {
+            return self.emit_into(first, dst);
+        }
         match &e.kind {
             ExprKind::IntLit(n) => self.emit_int(*n, dst),
             // Already folded into base units by the checker.
@@ -1188,8 +1208,8 @@ impl<'e, 'a> FnEmitter<'e, 'a> {
             None
         };
         if compound && arith.is_none() {
-            // Checker rejected the operator; evaluate for effects.
-            self.emit_for_effect(value);
+            // The place never yields a value: `(return).x += 1`.
+            self.emit_for_effect(target);
             return;
         }
         match &target.kind {
