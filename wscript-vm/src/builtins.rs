@@ -424,7 +424,7 @@ impl Vm {
                 Value::Unit
             }
             Builtin::ListSumInt => {
-                let items = list_arg!(0).borrow();
+                let items = self.list_arg(&args[0])?.borrow();
                 self.charge_fuel(items.len())?;
                 let mut acc: i64 = 0;
                 for item in items.iter() {
@@ -441,7 +441,7 @@ impl Vm {
                 Value::Int(acc)
             }
             Builtin::ListSumFloat => {
-                let items = list_arg!(0).borrow();
+                let items = self.list_arg(&args[0])?.borrow();
                 self.charge_fuel(items.len())?;
                 let mut acc: f64 = 0.0;
                 for item in items.iter() {
