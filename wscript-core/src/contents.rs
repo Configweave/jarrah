@@ -89,12 +89,25 @@ fn release_pending(releases: &Releases) {
 pub trait Release: 'static {
     /// Move the contents out, and leave a value that owns no other.
     fn take(&mut self) -> Self;
+
+    /// Whether the contents are cheaply seen to own no other value that
+    /// could nest. `false` is always correct.
+    fn is_flat(&self) -> bool;
 }
+
+/// The longest list that [`Release::is_flat`] looks through. For a longer
+/// one the cost of [`release`] is small next to that of its elements.
+const MAX_FLAT_SCAN: usize = 8;
 
 impl Release for Vec<Value> {
     #[inline]
     fn take(&mut self) -> Self {
         mem::take(self)
+    }
+
+    #[inline]
+    fn is_flat(&self) -> bool {
+        self.len() <= MAX_FLAT_SCAN && self.iter().all(Value::is_flat)
     }
 }
 
@@ -103,12 +116,31 @@ impl Release for BTreeMap<Key, Value> {
     fn take(&mut self) -> Self {
         mem::take(self)
     }
+
+    #[inline]
+    fn is_flat(&self) -> bool {
+        self.is_empty()
+    }
 }
 
 impl Release for Value {
     #[inline]
     fn take(&mut self) -> Self {
         mem::replace(self, Value::Unit)
+    }
+
+    #[inline]
+    fn is_flat(&self) -> bool {
+        matches!(
+            self,
+            Value::Unit
+                | Value::Int(_)
+                | Value::Float(_)
+                | Value::Bool(_)
+                | Value::Char(_)
+                | Value::Str(_)
+                | Value::WeakRef(_)
+        )
     }
 }
 
@@ -135,7 +167,10 @@ impl<T: Release> Deref for Contents<T> {
 impl<T: Release> Drop for Contents<T> {
     #[inline]
     fn drop(&mut self) {
-        release(self.0.get_mut().take());
+        let contents = self.0.get_mut();
+        if !contents.is_flat() {
+            release(contents.take());
+        }
     }
 }
 
