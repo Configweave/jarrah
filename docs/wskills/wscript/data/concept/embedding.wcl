@@ -115,6 +115,6 @@ m.fn_(
 );
 SRC
     }
-    p "Scripts see `fn retry(fn(int) -> bool, int) -> bool` — a mis-typed closure is a **compile-time** error like any other host signature misuse. Faults inside the callback arrive as a `HostError` carrying the callback's stack trace (propagate for one coherent trace, or match and recover); callback instructions draw fuel from the same tank; host→script re-entries nest at most `REENTRY_DEPTH_LIMIT` (32) deep, so mutual recursion faults trappably instead of overflowing the native stack."
+    p "Scripts see `fn retry(fn(int) -> bool, int) -> bool` — a mis-typed closure is a **compile-time** error like any other host signature misuse. Faults inside the callback arrive as a `HostError` carrying the callback's stack trace (propagate for one coherent trace, or match and recover); callback instructions draw fuel from the same tank; host→script re-entries nest at most `REENTRY_DEPTH_LIMIT` (32) deep, counted together with the closures and trait impls that builtins call, so mutual recursion faults trappably instead of overflowing the native stack."
   }
 }
