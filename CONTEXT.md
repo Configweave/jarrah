@@ -170,7 +170,9 @@ _Avoid_: "chunk", "function object" (that is a runtime closure value).
 
 **Register** — a slot in a frame's register file. Instructions name registers
 directly. Arguments occupy registers `0..n_params`; calls pass arguments in a
-contiguous **window** `base..base + nargs`.
+contiguous **window** `base..base + nargs`. A register number is 16 bits wide, so
+a frame holds at most 65,535 of them; a function that needs more is a compile
+error (`E0280`).
 
 **Scratch** — a register the emitter allocates for an intermediate value, handed
 to a scope and released when that scope ends (`emit/code.rs`). Locals and capture

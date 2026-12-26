@@ -37,6 +37,10 @@ apply(double, 21)          // 42
 
 The function type `fn(T1, T2, …) -> R` describes a callable; use it for callback parameters. Closures (`|params| body`) capture their environment by reference.
 
+## Size limits
+
+One function may use at most 65,535 registers. Every local takes one, and so does every element of a list literal and every key and every value of a map literal while the literal is built, so the largest list literal has 65,534 elements and the largest map literal 32,767 entries. A function that needs more is the compile error `E0280`: split it, or build large data in a loop or in parts. The same code reports an enum, a struct, a variant or a trait with more than 65,535 members.
+
 ## Examples
 
 ### Fibonacci — recursion, iteration, control flow

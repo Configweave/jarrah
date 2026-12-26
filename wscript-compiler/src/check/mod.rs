@@ -808,6 +808,7 @@ impl<'a> Checker<'a> {
                 self.in_file(fi, pass);
             }
         }
+        self.check_def_sizes();
         self.validate_script_imports();
         self.collect_methods_by_type();
         self.validate_derives();
@@ -1467,6 +1468,45 @@ impl<'a> Checker<'a> {
     /// a host def.
     fn owns_script_def(&self, id: DefId) -> bool {
         id.0 as usize >= self.reg.defs.len()
+    }
+
+    /// Refuse a type with more members than the bytecode can number.
+    ///
+    /// Enum tags, field indices and trait method slots are 16-bit operands.
+    /// Past that they would wrap, and a use of one member would silently be
+    /// a use of another. This is what makes it safe to narrow such an index
+    /// anywhere else, and keeps a real field index off `u16::MAX`, which
+    /// marks an unresolved field.
+    fn check_def_sizes(&mut self) {
+        const MAX: usize = u16::MAX as usize;
+        for (i, def) in self.out.defs.defs.iter().enumerate() {
+            let (what, n, members) = match def {
+                DefKind::Struct(s) => (format!("struct `{}`", s.name), s.fields.len(), "fields"),
+                DefKind::Trait(t) => (format!("trait `{}`", t.name), t.methods.len(), "methods"),
+                DefKind::Enum(e) => match e.variants.iter().find(|v| v.fields.len() > MAX) {
+                    Some(v) => (
+                        format!("variant `{}::{}`", e.name, v.name),
+                        v.fields.len(),
+                        "fields",
+                    ),
+                    None => (format!("enum `{}`", e.name), e.variants.len(), "variants"),
+                },
+                DefKind::Unit(_) => continue,
+            };
+            if n <= MAX {
+                continue;
+            }
+            // A host def has no source to point at.
+            let span = self.out.def_decl_spans.get(&DefId(i as u32));
+            self.out.diags.push(
+                Diagnostic::error(
+                    "E0280",
+                    span.copied().unwrap_or(Span::DUMMY),
+                    format!("{what} is too large: it has {n} {members}, and the limit is {MAX}"),
+                )
+                .with_help("split the declaration into smaller types"),
+            );
+        }
     }
 
     fn record_derives(&mut self, id: DefId, derives: &[Ident]) {
