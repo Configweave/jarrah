@@ -331,7 +331,7 @@ stack trace with per-frame `file:line:col`.
 - **v1 features, in priority order:**
   1. Diagnostics (straight reuse of compiler errors; requires the error-recovering parser from §5.1)
   2. Hover (inferred types, signatures, doc strings on host decls if present)
-  3. Go-to-definition (script-local symbols; host symbols jump to `.wscripti` entry)
+  3. Go-to-definition (script symbols jump to their declaration in the current or imported file, host symbols jump to the `.wscripti` entry)
   4. Completions (keywords, in-scope symbols, module members, struct fields, enum variants after `::`, methods after `.`)
 - **Deferred:** rename, find-references, semantic tokens, formatting, code actions.
 
@@ -340,6 +340,7 @@ stack trace with per-frame `file:line:col`.
 The point of wscript is scripting against host-registered APIs the LSP has never seen. Fix:
 
 - `Context::write_interface(path)` dumps every registered module/function/type/const signature to a `.wscripti` interface file — a *textual, human-readable* subset of wscript syntax (declarations only, no bodies), versioned and diff-friendly. Think `.d.ts`.
+- Within one `.wscripti` file, structs and enums may refer to each other in any declaration order.
 - A small project manifest (`wscript.toml`) in the workspace root lists `.wscripti` files (and later, settings). The LSP and `wscript check` both honor it.
 - `wscript-std` ships generated `.wscripti` files for its modules so the LSP works out of the box for CLI scripts.
 - The `.wscripti` grammar is a strict subset of the language grammar — parse it with the same parser.

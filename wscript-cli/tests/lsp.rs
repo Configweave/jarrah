@@ -455,8 +455,8 @@ fn lsp_honors_the_manifest_src_roots() {
     let def = lsp.read_until(&format!("\"id\":{id}"));
     assert!(
         def.contains(&format!("{root_uri}/scripts/helper.wscript"))
-            && def.contains(r#""start":{"line":0,"character":0}"#)
-            && def.contains(r#""end":{"line":0,"character":34}"#),
+            && def.contains(r#""start":{"character":0,"line":0}"#)
+            && def.contains(r#""end":{"character":34,"line":0}"#),
         "expected the definition of double in helper.wscript: {def}"
     );
 
