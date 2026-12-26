@@ -4,6 +4,7 @@
 //! String semantics: `len`, `slice`, `find`, `pad_*` work in *characters*
 //! (documented); `bytes_len` exposes the UTF-8 byte length.
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
@@ -22,6 +23,10 @@ fn some(v: Value) -> Value {
     Value::new_enum(DEF_OPTION, TAG_SOME, vec![v])
 }
 
+fn str_value(s: &str) -> Value {
+    Value::Str(Rc::from(s))
+}
+
 impl Vm {
     pub(crate) fn call_builtin(
         &mut self,
@@ -32,7 +37,60 @@ impl Vm {
         let args: Vec<Value> = (0..nargs as usize)
             .map(|i| self.stack[args_at + i].clone())
             .collect();
+        match b {
+            Builtin::Print => self.print_value(args.first(), false),
+            Builtin::Println => self.print_value(args.first(), true),
+            Builtin::Str => Ok(str_value(&self.display_value(&args[0])?)),
+            Builtin::Fmt => self.fmt_template(&args),
+            Builtin::FmtQuantity => {
+                let Value::Int(def) = args[1] else {
+                    return Err(self.fault("FmtQuantity: expected a unit family id"));
+                };
+                Ok(str_value(
+                    &self.fmt_quantity(&args[0], DefId(def as u32))?,
+                ))
+            }
+            Builtin::ValueEq => Ok(Value::Bool(self.value_eq(&args[0], &args[1])?)),
+            Builtin::ValueCmp => Ok(Value::Int(self.value_cmp(&args[0], &args[1])?)),
+            Builtin::ListContains => Ok(Value::Bool(self.list_index_of(&args)?.is_some())),
+            Builtin::ListIndexOf => Ok(match self.list_index_of(&args)? {
+                Some(i) => some(Value::Int(i as i64)),
+                None => none(),
+            }),
+            Builtin::ListSort => self.list_sort(&args),
+            Builtin::ListSortBy => self.list_sort_by(&args),
+            Builtin::ListAny => self.list_any_all("any", false, &args),
+            Builtin::ListAll => self.list_any_all("all", true, &args),
+            Builtin::ListFind => Ok(match self.list_search("find", &args)? {
+                Some((_, item)) => some(item),
+                None => none(),
+            }),
+            Builtin::ListPosition => Ok(match self.list_search("position", &args)? {
+                Some((i, _)) => some(Value::Int(i as i64)),
+                None => none(),
+            }),
+            Builtin::ListCount => self.list_count(&args),
+            Builtin::ListMin => self.list_extreme(true, &args),
+            Builtin::ListMax => self.list_extreme(false, &args),
+            Builtin::ListMapIndexed => self.list_map_indexed(&args),
+            Builtin::ListZipWith => self.list_zip_with(&args),
+            Builtin::ListMap => self.list_map(&args),
+            Builtin::ListFilter => self.list_filter(&args),
+            Builtin::ListFold => self.list_fold(&args),
+            Builtin::MapEach => self.map_each(&args),
+            Builtin::MapMapEntries => self.map_map_entries(&args),
+            Builtin::MapFilter => self.map_filter(&args),
+            Builtin::ResultUnwrap => self.result_unwrap(&args),
+            Builtin::ResultExpect => self.result_expect(&args),
+            _ => self.call_leaf_builtin(b, &args),
+        }
+    }
 
+    /// The builtins that never call script code. Their arms share one native
+    /// frame, which is very large without optimization, so it must not stay
+    /// on the stack below a nested dispatch loop: a builtin that can start
+    /// one gets a method of its own in [`Vm::call_builtin`].
+    fn call_leaf_builtin(&mut self, b: Builtin, args: &[Value]) -> Result<Value, RuntimeError> {
         macro_rules! str_arg {
             ($i:expr) => {
                 match &args[$i] {
@@ -101,84 +159,6 @@ impl Vm {
 
         Ok(match b {
             // ------------------------------------------------- prelude
-            Builtin::Print => {
-                let s = self.display_value(&args[0])?;
-                self.print_text(&s, false);
-                Value::Unit
-            }
-            Builtin::Println => {
-                let s = match args.first() {
-                    Some(v) => self.display_value(v)?,
-                    None => String::new(),
-                };
-                self.print_text(&s, true);
-                Value::Unit
-            }
-            Builtin::Str => {
-                let s = self.display_value(&args[0])?;
-                Value::Str(Rc::from(s.as_str()))
-            }
-            Builtin::Fmt => {
-                let template = str_arg!(0);
-                let mut out = String::new();
-                let mut arg_i = 1usize;
-                let bytes = template.as_bytes();
-                let mut i = 0;
-                while i < bytes.len() {
-                    match bytes[i] {
-                        b'{' if bytes.get(i + 1) == Some(&b'{') => {
-                            out.push('{');
-                            i += 2;
-                        }
-                        b'}' if bytes.get(i + 1) == Some(&b'}') => {
-                            out.push('}');
-                            i += 2;
-                        }
-                        b'{' if bytes.get(i + 1) == Some(&b'}') => {
-                            match args.get(arg_i) {
-                                Some(v) => {
-                                    let v = v.clone();
-                                    out.push_str(&self.display_value(&v)?);
-                                }
-                                None => {
-                                    return Err(
-                                        self.fault("fmt: more `{}` placeholders than arguments")
-                                    );
-                                }
-                            }
-                            arg_i += 1;
-                            i += 2;
-                        }
-                        // `{:spec}` — format-spec placeholder. The grammar
-                        // lives in wscript_core::fmt_spec, shared with the
-                        // checker's compile-time validation.
-                        b'{' if bytes.get(i + 1) == Some(&b':') => {
-                            let Some(end) = template[i + 2..].find('}') else {
-                                return Err(self.fault("fmt: unterminated `{:` format placeholder"));
-                            };
-                            let spec = match fmt_spec::parse_spec(&template[i + 2..i + 2 + end]) {
-                                Ok(s) => s,
-                                Err(e) => return Err(self.fault(format!("fmt: {e}"))),
-                            };
-                            let Some(v) = args.get(arg_i).cloned() else {
-                                return Err(
-                                    self.fault("fmt: more `{}` placeholders than arguments")
-                                );
-                            };
-                            let rendered = self.format_with_spec(&spec, &v)?;
-                            out.push_str(&rendered);
-                            arg_i += 1;
-                            i += 2 + end + 1;
-                        }
-                        _ => {
-                            let c = template[i..].chars().next().unwrap();
-                            out.push(c);
-                            i += c.len_utf8();
-                        }
-                    }
-                }
-                Value::Str(Rc::from(out.as_str()))
-            }
             Builtin::Same => Value::Bool(args[0].same(&args[1])),
             Builtin::WeakNew => match args[0].downgrade() {
                 Some(w) => Value::WeakRef(w),
@@ -219,21 +199,6 @@ impl Vm {
                     );
                 }
             },
-            Builtin::FmtQuantity => {
-                let Value::Int(def) = args[1] else {
-                    return Err(self.fault("FmtQuantity: expected a unit family id"));
-                };
-                let s = self.fmt_quantity(&args[0], DefId(def as u32))?;
-                Value::Str(Rc::from(s.as_str()))
-            }
-            Builtin::ValueEq => {
-                let r = self.value_eq(&args[0], &args[1])?;
-                Value::Bool(r)
-            }
-            Builtin::ValueCmp => {
-                let r = self.value_cmp(&args[0], &args[1])?;
-                Value::Int(r)
-            }
             Builtin::DeepClone => self.deep_clone(&args[0])?,
 
             // -------------------------------------------------- string
@@ -395,151 +360,9 @@ impl Vm {
                 list_arg!(0).borrow_mut().clear();
                 Value::Unit
             }
-            Builtin::ListContains => {
-                let snapshot = list_arg!(0).borrow().clone();
-                let mut found = false;
-                for item in &snapshot {
-                    if self.value_eq(item, &args[1])? {
-                        found = true;
-                        break;
-                    }
-                }
-                Value::Bool(found)
-            }
-            Builtin::ListIndexOf => {
-                let snapshot = list_arg!(0).borrow().clone();
-                let mut at = None;
-                for (i, item) in snapshot.iter().enumerate() {
-                    if self.value_eq(item, &args[1])? {
-                        at = Some(i as i64);
-                        break;
-                    }
-                }
-                match at {
-                    Some(i) => some(Value::Int(i)),
-                    None => none(),
-                }
-            }
             Builtin::ListReverse => {
                 list_arg!(0).borrow_mut().reverse();
                 Value::Unit
-            }
-            Builtin::ListSort => {
-                let l = list_arg!(0);
-                // Fast path for primitive elements (homogeneous by the
-                // checker); structural/Ord-impl elements go through the
-                // fallible value_cmp merge sort.
-                let is_prim = matches!(
-                    l.borrow().first(),
-                    None | Some(
-                        Value::Int(_)
-                            | Value::Float(_)
-                            | Value::Char(_)
-                            | Value::Str(_)
-                            | Value::Bool(_)
-                    )
-                );
-                if is_prim {
-                    l.borrow_mut().sort_by(prim_cmp);
-                } else {
-                    let snapshot = l.borrow().clone();
-                    let sorted = self.merge_sort(snapshot, &mut |vm, a, b| vm.value_cmp(a, b))?;
-                    *l.borrow_mut() = sorted;
-                }
-                Value::Unit
-            }
-            Builtin::ListSortBy => {
-                let l = list_arg!(0);
-                let f = args[1].clone();
-                // Snapshot semantics like map/filter: the comparator
-                // re-enters script code and may mutate the receiver.
-                let snapshot = l.borrow().clone();
-                let sorted = self.merge_sort(snapshot, &mut |vm, a, b| match vm
-                    .call_function(&f, vec![a.clone(), b.clone()])?
-                {
-                    Value::Int(n) => Ok(n),
-                    other => Err(vm.fault(format!(
-                        "sort_by: comparator returned {}, expected int (negative/0/positive)",
-                        other.kind_name()
-                    ))),
-                })?;
-                *l.borrow_mut() = sorted;
-                Value::Unit
-            }
-            Builtin::ListAny | Builtin::ListAll => {
-                let snapshot = list_arg!(0).borrow().clone();
-                let f = args[1].clone();
-                let mname = if matches!(b, Builtin::ListAny) {
-                    "any"
-                } else {
-                    "all"
-                };
-                let mut result = matches!(b, Builtin::ListAll);
-                for item in snapshot {
-                    match self.call_function(&f, vec![item])? {
-                        Value::Bool(hit) => {
-                            if hit != result {
-                                result = hit;
-                                break; // short-circuit
-                            }
-                        }
-                        other => {
-                            return Err(self.fault(format!(
-                                "{mname}: predicate returned {}, expected bool",
-                                other.kind_name()
-                            )));
-                        }
-                    }
-                }
-                Value::Bool(result)
-            }
-            Builtin::ListFind | Builtin::ListPosition => {
-                let snapshot = list_arg!(0).borrow().clone();
-                let f = args[1].clone();
-                let mname = if matches!(b, Builtin::ListFind) {
-                    "find"
-                } else {
-                    "position"
-                };
-                let mut hit = none();
-                for (i, item) in snapshot.into_iter().enumerate() {
-                    match self.call_function(&f, vec![item.clone()])? {
-                        Value::Bool(true) => {
-                            hit = if matches!(b, Builtin::ListFind) {
-                                some(item)
-                            } else {
-                                some(Value::Int(i as i64))
-                            };
-                            break;
-                        }
-                        Value::Bool(false) => {}
-                        other => {
-                            return Err(self.fault(format!(
-                                "{mname}: predicate returned {}, expected bool",
-                                other.kind_name()
-                            )));
-                        }
-                    }
-                }
-                hit
-            }
-            Builtin::ListCount => {
-                let snapshot = list_arg!(0).borrow().clone();
-                let f = args[1].clone();
-                let mut n: i64 = 0;
-                for item in snapshot {
-                    match self.call_function(&f, vec![item])? {
-                        Value::Bool(true) => n += 1,
-                        Value::Bool(false) => {}
-                        other => {
-                            return Err(self.fault(format!(
-                                "count: predicate returned {}, expected bool",
-                                other.kind_name()
-                            )));
-                        }
-                    }
-                }
-                Value::Int(n)
             }
             Builtin::ListSumInt => {
                 let snapshot = list_arg!(0).borrow().clone();
@@ -573,48 +396,6 @@ impl Vm {
                 }
                 Value::Float(acc)
             }
-            Builtin::ListMin | Builtin::ListMax => {
-                let snapshot = list_arg!(0).borrow().clone();
-                let want_min = matches!(b, Builtin::ListMin);
-                let mut best: Option<Value> = None;
-                for item in snapshot {
-                    best = Some(match best {
-                        None => item,
-                        Some(cur) => {
-                            let c = self.value_cmp(&item, &cur)?;
-                            if (want_min && c < 0) || (!want_min && c > 0) {
-                                item
-                            } else {
-                                cur
-                            }
-                        }
-                    });
-                }
-                match best {
-                    Some(v) => some(v),
-                    None => none(),
-                }
-            }
-            Builtin::ListMapIndexed => {
-                let snapshot = list_arg!(0).borrow().clone();
-                let f = args[1].clone();
-                let mut out = Vec::with_capacity(snapshot.len());
-                for (i, item) in snapshot.into_iter().enumerate() {
-                    out.push(self.call_function(&f, vec![Value::Int(i as i64), item])?);
-                }
-                Value::new_list(out)
-            }
-            Builtin::ListZipWith => {
-                let a = list_arg!(0).borrow().clone();
-                let bs = list_arg!(1).borrow().clone();
-                let f = args[2].clone();
-                let n = a.len().min(bs.len());
-                let mut out = Vec::with_capacity(n);
-                for i in 0..n {
-                    out.push(self.call_function(&f, vec![a[i].clone(), bs[i].clone()])?);
-                }
-                Value::new_list(out)
-            }
             Builtin::ListJoin => {
                 let snapshot = list_arg!(0).borrow().clone();
                 let sep = str_arg!(1);
@@ -634,42 +415,6 @@ impl Vm {
                     }
                 }
                 Value::Str(Rc::from(out.as_str()))
-            }
-            Builtin::ListMap => {
-                let snapshot = list_arg!(0).borrow().clone();
-                let f = args[1].clone();
-                let mut out = Vec::with_capacity(snapshot.len());
-                for item in snapshot {
-                    out.push(self.call_function(&f, vec![item])?);
-                }
-                Value::new_list(out)
-            }
-            Builtin::ListFilter => {
-                let snapshot = list_arg!(0).borrow().clone();
-                let f = args[1].clone();
-                let mut out = Vec::new();
-                for item in snapshot {
-                    match self.call_function(&f, vec![item.clone()])? {
-                        Value::Bool(true) => out.push(item),
-                        Value::Bool(false) => {}
-                        other => {
-                            return Err(self.fault(format!(
-                                "filter: predicate returned {}, expected bool",
-                                other.kind_name()
-                            )));
-                        }
-                    }
-                }
-                Value::new_list(out)
-            }
-            Builtin::ListFold => {
-                let snapshot = list_arg!(0).borrow().clone();
-                let mut acc = args[1].clone();
-                let f = args[2].clone();
-                for item in snapshot {
-                    acc = self.call_function(&f, vec![acc, item])?;
-                }
-                acc
             }
             Builtin::ListFirst => match list_arg!(0).borrow().first() {
                 Some(v) => some(v.clone()),
@@ -754,44 +499,6 @@ impl Vm {
                 }
                 Value::new_map(out)
             }
-            Builtin::MapEach => {
-                let snapshot = map_arg!(0).borrow().clone();
-                let f = args[1].clone();
-                for (k, v) in snapshot {
-                    self.call_function(&f, vec![k.to_value(), v])?;
-                }
-                Value::Unit
-            }
-            Builtin::MapMapEntries => {
-                let snapshot = map_arg!(0).borrow().clone();
-                let f = args[1].clone();
-                let mut out = Vec::with_capacity(snapshot.len());
-                for (k, v) in snapshot {
-                    out.push(self.call_function(&f, vec![k.to_value(), v])?);
-                }
-                Value::new_list(out)
-            }
-            Builtin::MapFilter => {
-                let snapshot = map_arg!(0).borrow().clone();
-                let f = args[1].clone();
-                let mut out = BTreeMap::new();
-                for (k, v) in snapshot {
-                    match self.call_function(&f, vec![k.to_value(), v.clone()])? {
-                        Value::Bool(true) => {
-                            out.insert(k, v);
-                        }
-                        Value::Bool(false) => {}
-                        other => {
-                            return Err(self.fault(format!(
-                                "filter: predicate returned {}, expected bool",
-                                other.kind_name()
-                            )));
-                        }
-                    }
-                }
-                Value::new_map(out)
-            }
-
             // ------------------------------------------ option / result
             Builtin::OptionIsSome => Value::Bool(enum_arg!(0).tag == TAG_SOME),
             Builtin::OptionIsNone => Value::Bool(enum_arg!(0).tag == TAG_NONE),
@@ -822,16 +529,6 @@ impl Vm {
             }
             Builtin::ResultIsOk => Value::Bool(enum_arg!(0).tag == wscript_core::defs::TAG_OK),
             Builtin::ResultIsErr => Value::Bool(enum_arg!(0).tag == wscript_core::defs::TAG_ERR),
-            Builtin::ResultUnwrap => {
-                let e = enum_arg!(0);
-                if e.tag == wscript_core::defs::TAG_OK {
-                    e.fields.borrow()[0].clone()
-                } else {
-                    let err = e.fields.borrow()[0].clone();
-                    let shown = self.display_value(&err)?;
-                    return Err(self.fault(format!("called unwrap() on Err: {shown}")));
-                }
-            }
             Builtin::ResultUnwrapOr => {
                 let e = enum_arg!(0);
                 if e.tag == wscript_core::defs::TAG_OK {
@@ -848,20 +545,379 @@ impl Vm {
                     return Err(self.fault("called unwrap_err() on Ok"));
                 }
             }
-            Builtin::ResultExpect => {
-                let e = enum_arg!(0);
-                if e.tag == wscript_core::defs::TAG_OK {
-                    e.fields.borrow()[0].clone()
-                } else {
-                    // `<msg>: <err>`, as Rust's `Result::expect` reads: the
-                    // message names the step, the `Err` payload says why.
-                    let msg = str_arg!(1).to_string();
-                    let err = e.fields.borrow()[0].clone();
-                    let shown = self.display_value(&err)?;
-                    return Err(self.fault(format!("{msg}: {shown}")));
-                }
+
+            // Listed by name, so that a new builtin does not compile until
+            // it has a place here or in `call_builtin`.
+            Builtin::Print
+            | Builtin::Println
+            | Builtin::Str
+            | Builtin::Fmt
+            | Builtin::FmtQuantity
+            | Builtin::ValueEq
+            | Builtin::ValueCmp
+            | Builtin::ListContains
+            | Builtin::ListIndexOf
+            | Builtin::ListSort
+            | Builtin::ListSortBy
+            | Builtin::ListAny
+            | Builtin::ListAll
+            | Builtin::ListFind
+            | Builtin::ListPosition
+            | Builtin::ListCount
+            | Builtin::ListMin
+            | Builtin::ListMax
+            | Builtin::ListMapIndexed
+            | Builtin::ListZipWith
+            | Builtin::ListMap
+            | Builtin::ListFilter
+            | Builtin::ListFold
+            | Builtin::MapEach
+            | Builtin::MapMapEntries
+            | Builtin::MapFilter
+            | Builtin::ResultUnwrap
+            | Builtin::ResultExpect => {
+                return Err(self.fault("internal error: builtin sent to the wrong table"));
             }
         })
+    }
+
+    // ------------------------------------ builtins that call script code
+    //
+    // One method for each, see `call_leaf_builtin`. They work on a snapshot
+    // of the receiver, because the script code can change it.
+
+    fn str_arg(&self, v: &Value) -> Result<Rc<str>, RuntimeError> {
+        match v {
+            Value::Str(s) => Ok(s.clone()),
+            other => Err(self.type_confusion("string", other)),
+        }
+    }
+
+    fn list_arg<'v>(&self, v: &'v Value) -> Result<&'v RefCell<Vec<Value>>, RuntimeError> {
+        match v {
+            Value::List(l) => Ok(l),
+            other => Err(self.type_confusion("List", other)),
+        }
+    }
+
+    fn list_snapshot(&self, v: &Value) -> Result<Vec<Value>, RuntimeError> {
+        Ok(self.list_arg(v)?.borrow().clone())
+    }
+
+    fn map_snapshot(&self, v: &Value) -> Result<BTreeMap<Key, Value>, RuntimeError> {
+        match v {
+            Value::Map(m) => Ok(m.borrow().clone()),
+            other => Err(self.type_confusion("Map", other)),
+        }
+    }
+
+    /// Call the predicate `f` of the builtin `name`.
+    fn call_predicate(
+        &mut self,
+        name: &str,
+        f: &Value,
+        args: Vec<Value>,
+    ) -> Result<bool, RuntimeError> {
+        match self.call_function(f, args)? {
+            Value::Bool(hit) => Ok(hit),
+            other => Err(self.fault(format!(
+                "{name}: predicate returned {}, expected bool",
+                other.kind_name()
+            ))),
+        }
+    }
+
+    fn print_value(&mut self, v: Option<&Value>, newline: bool) -> Result<Value, RuntimeError> {
+        let s = match v {
+            Some(v) => self.display_value(v)?,
+            None => String::new(),
+        };
+        self.print_text(&s, newline);
+        Ok(Value::Unit)
+    }
+
+    fn fmt_template(&mut self, args: &[Value]) -> Result<Value, RuntimeError> {
+        let template = self.str_arg(&args[0])?;
+        let mut out = String::new();
+        let mut arg_i = 1usize;
+        let bytes = template.as_bytes();
+        let mut i = 0;
+        while i < bytes.len() {
+            match bytes[i] {
+                b'{' if bytes.get(i + 1) == Some(&b'{') => {
+                    out.push('{');
+                    i += 2;
+                }
+                b'}' if bytes.get(i + 1) == Some(&b'}') => {
+                    out.push('}');
+                    i += 2;
+                }
+                b'{' if bytes.get(i + 1) == Some(&b'}') => {
+                    match args.get(arg_i) {
+                        Some(v) => {
+                            let v = v.clone();
+                            out.push_str(&self.display_value(&v)?);
+                        }
+                        None => {
+                            return Err(
+                                self.fault("fmt: more `{}` placeholders than arguments")
+                            );
+                        }
+                    }
+                    arg_i += 1;
+                    i += 2;
+                }
+                // `{:spec}` — format-spec placeholder. The grammar
+                // lives in wscript_core::fmt_spec, shared with the
+                // checker's compile-time validation.
+                b'{' if bytes.get(i + 1) == Some(&b':') => {
+                    let Some(end) = template[i + 2..].find('}') else {
+                        return Err(self.fault("fmt: unterminated `{:` format placeholder"));
+                    };
+                    let spec = match fmt_spec::parse_spec(&template[i + 2..i + 2 + end]) {
+                        Ok(s) => s,
+                        Err(e) => return Err(self.fault(format!("fmt: {e}"))),
+                    };
+                    let Some(v) = args.get(arg_i).cloned() else {
+                        return Err(
+                            self.fault("fmt: more `{}` placeholders than arguments")
+                        );
+                    };
+                    let rendered = self.format_with_spec(&spec, &v)?;
+                    out.push_str(&rendered);
+                    arg_i += 1;
+                    i += 2 + end + 1;
+                }
+                _ => {
+                    let c = template[i..].chars().next().unwrap();
+                    out.push(c);
+                    i += c.len_utf8();
+                }
+            }
+        }
+        Ok(str_value(&out))
+    }
+
+    /// Index of the first element of `args[0]` that equals `args[1]`.
+    fn list_index_of(&mut self, args: &[Value]) -> Result<Option<usize>, RuntimeError> {
+        for (i, item) in self.list_snapshot(&args[0])?.iter().enumerate() {
+            if self.value_eq(item, &args[1])? {
+                return Ok(Some(i));
+            }
+        }
+        Ok(None)
+    }
+
+    fn list_sort(&mut self, args: &[Value]) -> Result<Value, RuntimeError> {
+        let l = self.list_arg(&args[0])?;
+        // Fast path for primitive elements (homogeneous by the checker);
+        // structural/Ord-impl elements go through the fallible value_cmp
+        // merge sort.
+        let is_prim = matches!(
+            l.borrow().first(),
+            None | Some(
+                Value::Int(_)
+                    | Value::Float(_)
+                    | Value::Char(_)
+                    | Value::Str(_)
+                    | Value::Bool(_)
+            )
+        );
+        if is_prim {
+            l.borrow_mut().sort_by(prim_cmp);
+        } else {
+            let snapshot = l.borrow().clone();
+            let sorted = self.merge_sort(snapshot, &mut |vm, a, b| vm.value_cmp(a, b))?;
+            *l.borrow_mut() = sorted;
+        }
+        Ok(Value::Unit)
+    }
+
+    fn list_sort_by(&mut self, args: &[Value]) -> Result<Value, RuntimeError> {
+        let l = self.list_arg(&args[0])?;
+        let f = &args[1];
+        let snapshot = l.borrow().clone();
+        let sorted = self.merge_sort(snapshot, &mut |vm, a, b| match vm
+            .call_function(f, vec![a.clone(), b.clone()])?
+        {
+            Value::Int(n) => Ok(n),
+            other => Err(vm.fault(format!(
+                "sort_by: comparator returned {}, expected int (negative/0/positive)",
+                other.kind_name()
+            ))),
+        })?;
+        *l.borrow_mut() = sorted;
+        Ok(Value::Unit)
+    }
+
+    /// `any` and `all`: `undecided` is the result when no element decides.
+    fn list_any_all(
+        &mut self,
+        name: &str,
+        undecided: bool,
+        args: &[Value],
+    ) -> Result<Value, RuntimeError> {
+        for item in self.list_snapshot(&args[0])? {
+            if self.call_predicate(name, &args[1], vec![item])? != undecided {
+                return Ok(Value::Bool(!undecided)); // short-circuit
+            }
+        }
+        Ok(Value::Bool(undecided))
+    }
+
+    /// The first element that the predicate accepts, with its index.
+    fn list_search(
+        &mut self,
+        name: &str,
+        args: &[Value],
+    ) -> Result<Option<(usize, Value)>, RuntimeError> {
+        for (i, item) in self.list_snapshot(&args[0])?.into_iter().enumerate() {
+            if self.call_predicate(name, &args[1], vec![item.clone()])? {
+                return Ok(Some((i, item)));
+            }
+        }
+        Ok(None)
+    }
+
+    fn list_count(&mut self, args: &[Value]) -> Result<Value, RuntimeError> {
+        let mut n: i64 = 0;
+        for item in self.list_snapshot(&args[0])? {
+            if self.call_predicate("count", &args[1], vec![item])? {
+                n += 1;
+            }
+        }
+        Ok(Value::Int(n))
+    }
+
+    fn list_extreme(&mut self, want_min: bool, args: &[Value]) -> Result<Value, RuntimeError> {
+        let mut best: Option<Value> = None;
+        for item in self.list_snapshot(&args[0])? {
+            best = Some(match best {
+                None => item,
+                Some(cur) => {
+                    let c = self.value_cmp(&item, &cur)?;
+                    if (want_min && c < 0) || (!want_min && c > 0) {
+                        item
+                    } else {
+                        cur
+                    }
+                }
+            });
+        }
+        Ok(match best {
+            Some(v) => some(v),
+            None => none(),
+        })
+    }
+
+    fn list_map_indexed(&mut self, args: &[Value]) -> Result<Value, RuntimeError> {
+        let snapshot = self.list_snapshot(&args[0])?;
+        let mut out = Vec::with_capacity(snapshot.len());
+        for (i, item) in snapshot.into_iter().enumerate() {
+            out.push(self.call_function(&args[1], vec![Value::Int(i as i64), item])?);
+        }
+        Ok(Value::new_list(out))
+    }
+
+    fn list_zip_with(&mut self, args: &[Value]) -> Result<Value, RuntimeError> {
+        let a = self.list_snapshot(&args[0])?;
+        let b = self.list_snapshot(&args[1])?;
+        let mut out = Vec::with_capacity(a.len().min(b.len()));
+        for (x, y) in a.into_iter().zip(b) {
+            out.push(self.call_function(&args[2], vec![x, y])?);
+        }
+        Ok(Value::new_list(out))
+    }
+
+    fn list_map(&mut self, args: &[Value]) -> Result<Value, RuntimeError> {
+        let snapshot = self.list_snapshot(&args[0])?;
+        let mut out = Vec::with_capacity(snapshot.len());
+        for item in snapshot {
+            out.push(self.call_function(&args[1], vec![item])?);
+        }
+        Ok(Value::new_list(out))
+    }
+
+    fn list_filter(&mut self, args: &[Value]) -> Result<Value, RuntimeError> {
+        let mut out = Vec::new();
+        for item in self.list_snapshot(&args[0])? {
+            if self.call_predicate("filter", &args[1], vec![item.clone()])? {
+                out.push(item);
+            }
+        }
+        Ok(Value::new_list(out))
+    }
+
+    fn list_fold(&mut self, args: &[Value]) -> Result<Value, RuntimeError> {
+        let mut acc = args[1].clone();
+        for item in self.list_snapshot(&args[0])? {
+            acc = self.call_function(&args[2], vec![acc, item])?;
+        }
+        Ok(acc)
+    }
+
+    fn map_each(&mut self, args: &[Value]) -> Result<Value, RuntimeError> {
+        for (k, v) in self.map_snapshot(&args[0])? {
+            self.call_function(&args[1], vec![k.to_value(), v])?;
+        }
+        Ok(Value::Unit)
+    }
+
+    fn map_map_entries(&mut self, args: &[Value]) -> Result<Value, RuntimeError> {
+        let snapshot = self.map_snapshot(&args[0])?;
+        let mut out = Vec::with_capacity(snapshot.len());
+        for (k, v) in snapshot {
+            out.push(self.call_function(&args[1], vec![k.to_value(), v])?);
+        }
+        Ok(Value::new_list(out))
+    }
+
+    fn map_filter(&mut self, args: &[Value]) -> Result<Value, RuntimeError> {
+        let mut out = BTreeMap::new();
+        for (k, v) in self.map_snapshot(&args[0])? {
+            if self.call_predicate("filter", &args[1], vec![k.to_value(), v.clone()])? {
+                out.insert(k, v);
+            }
+        }
+        Ok(Value::new_map(out))
+    }
+
+    /// The payload of the `Result` in `v`, as `Err` when it is one.
+    fn result_payload(&self, v: &Value) -> Result<Result<Value, Value>, RuntimeError> {
+        match v {
+            Value::Enum(e) => {
+                let payload = e.fields.borrow()[0].clone();
+                Ok(if e.tag == wscript_core::defs::TAG_OK {
+                    Ok(payload)
+                } else {
+                    Err(payload)
+                })
+            }
+            other => Err(self.type_confusion("enum", other)),
+        }
+    }
+
+    fn result_unwrap(&mut self, args: &[Value]) -> Result<Value, RuntimeError> {
+        match self.result_payload(&args[0])? {
+            Ok(v) => Ok(v),
+            Err(err) => {
+                let shown = self.display_value(&err)?;
+                Err(self.fault(format!("called unwrap() on Err: {shown}")))
+            }
+        }
+    }
+
+    fn result_expect(&mut self, args: &[Value]) -> Result<Value, RuntimeError> {
+        match self.result_payload(&args[0])? {
+            Ok(v) => Ok(v),
+            Err(err) => {
+                // `<msg>: <err>`, as Rust's `Result::expect` reads: the
+                // message names the step, the `Err` payload says why.
+                let msg = self.str_arg(&args[1])?;
+                let shown = self.display_value(&err)?;
+                Err(self.fault(format!("{msg}: {shown}")))
+            }
+        }
     }
 
     fn as_key(&self, v: &Value) -> Result<Key, RuntimeError> {

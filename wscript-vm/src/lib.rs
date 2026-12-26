@@ -70,10 +70,10 @@ pub struct VmConfig {
     pub fuel: Option<u64>,
     /// Script call-depth limit; see [`Vm::set_call_depth_limit`].
     pub call_depth: usize,
-    /// Maximum concurrently-nested host→script re-entries. Each level holds
-    /// a full nested dispatch-loop native frame (tens of KiB in debug
-    /// builds), so this is sized to fit a 2 MiB thread stack with a wide
-    /// margin — deeper ping-pong than this is pathological.
+    /// Maximum concurrently-nested calls from native code back into script:
+    /// callbacks of host functions, closures that a builtin calls (`map`,
+    /// `sort_by`, ...) and custom operator impls (`Display`, `Eq`, `Ord`).
+    /// One more faults. See [`REENTRY_DEPTH_LIMIT`].
     pub reentry_depth: usize,
     /// Where `print`/`println` deliver their text.
     pub out: PrintHook,
@@ -160,12 +160,17 @@ pub struct Vm {
     depth_limit: usize,
     /// Execution budget; see [`Vm::set_fuel`]. `None` means unmetered.
     fuel: Option<u64>,
-    /// Live host→script re-entries (`HostCtx::call_value`). Each one adds
-    /// *native* stack (a nested dispatch loop plus the host closure), so
-    /// it gets its own, much smaller limit than script frame depth.
-    reentry_depth: usize,
-    /// Ceiling for `reentry_depth`; see [`VmConfig::reentry_depth`].
-    reentry_limit: usize,
+    /// Live nested dispatch loops: script code called by a host function
+    /// (`HostCtx::call_value`), by a builtin, or by a custom operator impl.
+    /// Each one adds *native* stack, so they get their own, much smaller
+    /// limit than script frame depth.
+    nested_loops: usize,
+    /// Ceiling for `nested_loops`; see [`VmConfig::reentry_depth`].
+    nested_limit: usize,
+    /// The level at which a structural walk (eq/cmp/clone/display) starts:
+    /// 0, or inside a custom operator impl the level of the walk that
+    /// called it.
+    walk_depth: usize,
     /// Where `print`/`println` deliver their text.
     out: PrintHook,
     /// Defs visible before any unit is loaded (builtins + host
@@ -175,16 +180,18 @@ pub struct Vm {
     no_impls: wscript_core::bytecode::ImplMaps,
 }
 
-/// Maximum concurrently-nested host→script re-entries; see
-/// [`Vm::reentry_depth`]. Each level holds a full nested dispatch-loop
-/// native frame (tens of KiB in debug builds), so this is sized to fit
-/// a 2 MiB thread stack with a wide margin — host↔script ping-pong
-/// deeper than this is pathological.
+/// Default for [`VmConfig::reentry_depth`]. Each level holds a full nested
+/// dispatch-loop native frame (tens of KiB in debug builds), so this is
+/// sized to fit a 2 MiB thread stack. An embedder that runs scripts on a
+/// larger stack can set a higher limit.
 pub const REENTRY_DEPTH_LIMIT: usize = 32;
 
 /// Default script call-depth limit (frames, not bytes — script frames
 /// live on the heap-allocated register stack).
 pub const DEFAULT_CALL_DEPTH_LIMIT: usize = 10_000;
+
+/// Fault message for recursion past either limit.
+const STACK_OVERFLOW: &str = "stack overflow: too many nested calls";
 
 impl Vm {
     /// Build a VM against `registry`, configured by `config`.
@@ -203,8 +210,9 @@ impl Vm {
             frames: Vec::new(),
             depth_limit: config.call_depth,
             fuel: config.fuel,
-            reentry_depth: 0,
-            reentry_limit: config.reentry_depth,
+            nested_loops: 0,
+            nested_limit: config.reentry_depth,
+            walk_depth: 0,
             out: config.out,
             base_defs: registry.defs.clone(),
             no_impls: wscript_core::bytecode::ImplMaps::default(),
@@ -387,7 +395,7 @@ impl Vm {
         args: Args<'_>,
     ) -> Result<(), RuntimeError> {
         if self.frames.len() >= self.depth_limit {
-            return Err(self.fault("stack overflow: too many nested calls"));
+            return Err(self.fault(STACK_OVERFLOW));
         }
         let base = self.stack_top();
         let n_regs = self.units[unit].unit.protos[proto as usize].n_regs as usize;
@@ -434,9 +442,8 @@ impl Vm {
     ) -> Result<Value, RuntimeError> {
         match f {
             Value::Closure(c) => {
-                let entry_depth = self.frames.len();
-                self.push_closure(c.clone(), usize::MAX, Args::Values(&args))?;
-                self.execute(entry_depth)
+                let unit = self.unit_index(c.unit)?;
+                self.execute_nested(unit, c.proto, Some(c.clone()), &args)
             }
             other => Err(self.fault(format!("cannot call a {} value", other.kind_name()))),
         }
@@ -447,30 +454,58 @@ impl Vm {
     /// `call_function`, frames are unwound on `Err` — the host may catch
     /// the error and continue, so no stale frames can be left behind.
     fn reenter(&mut self, f: &Value, args: Vec<Value>) -> Result<Value, RuntimeError> {
-        if self.reentry_depth >= self.reentry_limit {
+        // `execute_nested` has the same limit. The check here only gives the
+        // fault a message that names the host function.
+        if self.nested_loops >= self.nested_limit {
             return Err(
                 self.fault("host re-entry too deep (host function and script calling each other?)")
             );
         }
-        self.reentry_depth += 1;
         let entry_depth = self.frames.len();
         let result = self.call_function(f, args);
         if result.is_err() {
             self.unwind(entry_depth);
         }
-        self.reentry_depth -= 1;
         result
     }
 
+    /// Call a custom operator impl from a structural walk that is at level
+    /// `depth`. The walks that the impl starts continue from there: all the
+    /// live walks together stay within
+    /// [`MAX_VALUE_DEPTH`](wscript_core::value::MAX_VALUE_DEPTH) levels, and
+    /// so within the native stack.
     pub(crate) fn call_proto_nested(
         &mut self,
         unit: usize,
         proto: u32,
         args: Vec<Value>,
+        depth: usize,
     ) -> Result<Value, RuntimeError> {
+        let outer = std::mem::replace(&mut self.walk_depth, depth + 1);
+        let result = self.execute_nested(unit, proto, None, &args);
+        self.walk_depth = outer;
+        result
+    }
+
+    /// Run a script function in a dispatch loop inside the running one. Each
+    /// such loop holds native stack, so this is the one place that starts
+    /// one, and the one place that counts them.
+    fn execute_nested(
+        &mut self,
+        unit: usize,
+        proto: u32,
+        closure: Option<Rc<Closure>>,
+        args: &[Value],
+    ) -> Result<Value, RuntimeError> {
+        if self.nested_loops >= self.nested_limit {
+            return Err(self.fault(STACK_OVERFLOW));
+        }
         let entry_depth = self.frames.len();
-        self.push_frame(unit, proto, usize::MAX, None, Args::Values(&args))?;
-        self.execute(entry_depth)
+        self.push_frame(unit, proto, usize::MAX, closure, Args::Values(args))?;
+        self.nested_loops += 1;
+        let result = self.execute(entry_depth);
+        self.nested_loops -= 1;
+        result
     }
 
     /// Charge one fuel for a structural-op node visit (eq/cmp/clone/
@@ -489,6 +524,18 @@ impl Vm {
             }
             None => Ok(()),
         }
+    }
+
+    /// The fault for a value of another kind than the checked bytecode
+    /// promises. Out of line, so that the many places that can raise it do
+    /// not each add to the native frame of the dispatch loop.
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn type_confusion(&self, expected: &str, found: &Value) -> RuntimeError {
+        self.fault(format!(
+            "type confusion: expected {expected}, found {}",
+            found.kind_name()
+        ))
     }
 
     pub(crate) fn fault(&self, message: impl Into<String>) -> RuntimeError {
@@ -588,10 +635,7 @@ impl Vm {
                 match &reg!($base, $r) {
                     Value::$variant(x) => *x,
                     other => {
-                        return Err(self.fault(format!(
-                            concat!("type confusion: expected ", $what, ", found {}"),
-                            other.kind_name()
-                        )));
+                        return Err(self.type_confusion($what, other));
                     }
                 }
             };
@@ -621,10 +665,7 @@ impl Vm {
                 match &reg!($base, $r) {
                     Value::Str(s) => s.clone(),
                     other => {
-                        return Err(self.fault(format!(
-                            "type confusion: expected string, found {}",
-                            other.kind_name()
-                        )));
+                        return Err(self.type_confusion("string", other));
                     }
                 }
             };

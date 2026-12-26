@@ -51,7 +51,7 @@ fn pair_at(
 
 impl Vm {
     pub(crate) fn value_eq(&mut self, a: &Value, b: &Value) -> Result<bool, RuntimeError> {
-        self.value_eq_at(a, b, 0)
+        self.value_eq_at(a, b, self.walk_depth)
     }
 
     fn value_eq_at(&mut self, a: &Value, b: &Value, depth: usize) -> Result<bool, RuntimeError> {
@@ -122,6 +122,7 @@ impl Vm {
                         self.cur_unit,
                         proto,
                         vec![Value::Struct(x.clone()), Value::Struct(y.clone())],
+                        depth,
                     )?;
                     return match r {
                         Value::Bool(b) => Ok(b),
@@ -153,6 +154,7 @@ impl Vm {
                         self.cur_unit,
                         proto,
                         vec![Value::Enum(x.clone()), Value::Enum(y.clone())],
+                        depth,
                     )?;
                     return match r {
                         Value::Bool(b) => Ok(b),
@@ -184,7 +186,7 @@ impl Vm {
 
     /// Three-way comparison: -1 / 0 / 1.
     pub(crate) fn value_cmp(&mut self, a: &Value, b: &Value) -> Result<i64, RuntimeError> {
-        self.value_cmp_at(a, b, 0)
+        self.value_cmp_at(a, b, self.walk_depth)
     }
 
     fn value_cmp_at(&mut self, a: &Value, b: &Value, depth: usize) -> Result<i64, RuntimeError> {
@@ -230,6 +232,7 @@ impl Vm {
                         self.cur_unit,
                         proto,
                         vec![Value::Struct(x.clone()), Value::Struct(y.clone())],
+                        depth,
                     )?;
                     return match r {
                         Value::Int(n) => Ok(n.signum()),
@@ -262,6 +265,7 @@ impl Vm {
                         self.cur_unit,
                         proto,
                         vec![Value::Enum(x.clone()), Value::Enum(y.clone())],
+                        depth,
                     )?;
                     return match r {
                         Value::Int(n) => Ok(n.signum()),
@@ -310,7 +314,7 @@ impl Vm {
     /// recreated recursively; strings are immutable (shared); functions,
     /// opaque handles, weak refs and dyn values copy the reference.
     pub(crate) fn deep_clone(&mut self, v: &Value) -> Result<Value, RuntimeError> {
-        self.deep_clone_at(v, 0)
+        self.deep_clone_at(v, self.walk_depth)
     }
 
     // INVARIANT: deep_clone must never call script code (Clone is
@@ -384,7 +388,7 @@ impl Vm {
     /// Display with custom `Display` impls (used by print/str/fmt).
     pub(crate) fn display_value(&mut self, v: &Value) -> Result<String, RuntimeError> {
         let mut out = String::new();
-        self.fmt_value(v, self.cur_unit, &mut out, false, 0)?;
+        self.fmt_value(v, self.cur_unit, &mut out, false, self.walk_depth)?;
         Ok(out)
     }
 
@@ -414,7 +418,7 @@ impl Vm {
             _ => None,
         };
         if let Some(proto) = custom {
-            let r = self.call_proto_nested(unit, proto, vec![v.clone()])?;
+            let r = self.call_proto_nested(unit, proto, vec![v.clone()], depth)?;
             return match r {
                 Value::Str(s) => {
                     out.push_str(&s);
