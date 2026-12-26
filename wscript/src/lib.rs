@@ -31,8 +31,8 @@ pub use wscript_core::bytecode::CompiledUnit;
 pub use wscript_core::defs::DefTable;
 pub use wscript_core::diag::{Diagnostic, Severity, default_help as diag_default_help};
 pub use wscript_core::host::{
-    Fault, FromValue, HostCtx, HostError, IntoValue, ScriptArgs, ScriptClosure, ScriptOpaque,
-    ScriptType,
+    ConversionLevel, Fault, FromValue, HostCtx, HostError, IntoValue, MAX_CONVERSION_DEPTH,
+    MIN_CONVERSION_DEPTH, ScriptArgs, ScriptClosure, ScriptOpaque, ScriptType,
 };
 pub use wscript_core::module::Module;
 pub use wscript_core::registry::Registry;
@@ -549,7 +549,8 @@ impl<A: TypedArgs, R: FromValue + ScriptType> ScriptFn<A, R> {
 /// Extension methods on compiled units.
 pub trait UnitExt {
     /// Look up a typed function handle, verifying the script signature
-    /// against `A`/`R` once (PRD §6.4).
+    /// against `A`/`R` once (PRD §6.4). A return type of `()` requires
+    /// a script function that returns unit.
     fn fn_handle<A: TypedArgs, R: FromValue + ScriptType>(
         &self,
         name: &str,
@@ -577,7 +578,7 @@ impl UnitExt for CompiledUnit {
         let mut defs = self.defs.clone();
         let expect_params = A::types(&mut defs);
         let expect_ret = R::script_type(&mut defs);
-        if sig.params != expect_params || (sig.ret != expect_ret && expect_ret != Type::Unit) {
+        if sig.params != expect_params || sig.ret != expect_ret {
             let script_sig = render_sig(sig, &defs);
             let host_sig = render_sig(&FnSig::new(expect_params, expect_ret), &defs);
             return Err(Error::Signature(format!(

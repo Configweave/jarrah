@@ -73,6 +73,8 @@ pub enum TokenKind {
     // Numeric literals carry an optional unit suffix (`500ms`, `1.5s`),
     // resolved against the unit families in scope by the checker.
     Int(i64, Option<String>),
+    /// 2^63 fits only as the operand of unary minus.
+    MinIntMagnitude,
     Float(f64, Option<String>),
     Str(String),
     /// A string literal containing `{expr}` interpolation holes.
@@ -162,7 +164,7 @@ impl TokenKind {
             TokenKind::Int(_, Some(u)) | TokenKind::Float(_, Some(u)) => {
                 format!("`{u}` literal")
             }
-            TokenKind::Int(..) => "integer literal".into(),
+            TokenKind::Int(..) | TokenKind::MinIntMagnitude => "integer literal".into(),
             TokenKind::Float(..) => "float literal".into(),
             TokenKind::Str(_) => "string literal".into(),
             TokenKind::StrInterp(_) => "interpolated string literal".into(),

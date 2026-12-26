@@ -1591,6 +1591,14 @@ impl<'a> Checker<'a> {
                 // count and every format spec right here at compile time
                 // (same grammar the VM applies: wscript_core::fmt_spec).
                 if let ExprKind::StrLit(template) = &args[0].kind {
+                    let template = match self.file().templates.get(&args[0].span.lo) {
+                        Some(escaped) => {
+                            self.out
+                                .set_lowering(args[0].id, Lowering::FmtTemplate(escaped.clone()));
+                            escaped
+                        }
+                        None => template,
+                    };
                     match wscript_core::fmt_spec::analyze_template(template) {
                         Ok(placeholders) => {
                             if placeholders != args.len() - 1 {
