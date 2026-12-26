@@ -10,7 +10,7 @@ use wscript::{Context, Vm};
 fn run(src: &str) {
     let ctx = Context::new();
     let unit = ctx.compile(src).unwrap_or_else(|e| panic!("compile: {e}"));
-    let mut vm = Vm::new(ctx);
+    let mut vm = Vm::new(&ctx);
     let n: i64 = vm.call_unit(&unit, "main", ()).expect("run");
     assert_eq!(n, 1_000_000);
 }
