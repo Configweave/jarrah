@@ -35,30 +35,28 @@ fn parse_children(reader: &mut Reader<&[u8]>, parent: &mut Element) -> Result<()
     loop {
         match reader.read_event().map_err(|e| e.to_string())? {
             Event::Start(start) => {
-                let name = String::from_utf8_lossy(start.name().as_ref()).into_owned();
+                let name = start.name().as_ref().to_owned();
                 let mut child = element_from_start(&start)?;
                 parse_children(reader, &mut child)?;
                 parent.children.push((name, child));
             }
             Event::Empty(start) => {
-                let name = String::from_utf8_lossy(start.name().as_ref()).into_owned();
+                let name = start.name().as_ref().to_owned();
                 let child = element_from_start(&start)?;
                 parent.children.push((name, child));
             }
             Event::Text(t) => {
-                let text = t.xml10_content().map_err(|e| e.to_string())?;
-                parent.text.push_str(&text);
+                parent.text.push_str(&t.xml10_content());
             }
             // Entity references (`&amp;`, `&#65;`) arrive as their own event;
             // resolve them back into the surrounding text run.
             Event::GeneralRef(r) => {
-                let name = r.decode().map_err(|e| e.to_string())?;
-                let raw = format!("&{name};");
+                let raw = format!("&{};", &*r);
                 let text = quick_xml::escape::unescape(&raw).map_err(|e| e.to_string())?;
                 parent.text.push_str(&text);
             }
             Event::CData(c) => {
-                parent.text.push_str(&String::from_utf8_lossy(c.as_ref()));
+                parent.text.push_str(&c);
             }
             Event::End(_) => return Ok(()),
             Event::Eof => return Ok(()),
@@ -73,7 +71,7 @@ fn element_from_start(start: &quick_xml::events::BytesStart) -> Result<Element, 
     for attr in start.attributes() {
         let attr = attr.map_err(|e| e.to_string())?;
         attrs.push((
-            String::from_utf8_lossy(attr.key.as_ref()).into_owned(),
+            attr.key.as_ref().to_owned(),
             attr.normalized_value(XmlVersion::Implicit1_0)
                 .map_err(|e| e.to_string())?
                 .into_owned(),

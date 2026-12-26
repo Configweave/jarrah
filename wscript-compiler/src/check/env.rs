@@ -160,9 +160,8 @@ impl Env {
         self.fns[owner_depth].captured.insert(binding.local);
         let mut src = CapSrc::Local(binding.local);
         let mut slot = 0u16;
-        for depth in (owner_depth + 1)..=current_depth {
+        for state in &mut self.fns[owner_depth + 1..=current_depth] {
             let key = (owner_depth, binding.local);
-            let state = &mut self.fns[depth];
             slot = match state.capture_map.get(&key) {
                 Some(&s) => s,
                 None => {
