@@ -197,6 +197,7 @@ remain future stages; the rest of this section records the v1 stance.)*
 - **Pure reference counting. Cycles leak. This is accepted and documented.**
 - `weak[T]` in the language (create via `weak(x)`, read via `.upgrade() -> Option[T]`) for back-references in cyclic structures.
 - No cycle collector in v1 or planned. A debug-mode leak/cycle detector is a *possible* future CLI tool, not a runtime feature.
+- Releasing a value does not recurse once per nesting level: past a fixed depth the VM uses a work list, so a deeply nested value cannot overflow the native stack when it is dropped.
 
 ### 4.3 Threading
 
