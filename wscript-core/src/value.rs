@@ -8,7 +8,6 @@ use std::any::Any;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::fmt;
-use std::mem;
 use std::rc::{Rc, Weak};
 
 use crate::bytecode::Const;
@@ -133,10 +132,9 @@ pub struct OpaqueCell {
     pub cell: RefCell<Box<dyn Any>>,
 }
 
-/// A host value can hold script values.
 impl Drop for OpaqueCell {
     fn drop(&mut self) {
-        release(mem::replace(self.cell.get_mut(), Box::new(())));
+        release(self.cell.get_mut());
     }
 }
 
@@ -156,7 +154,7 @@ pub struct DynObj {
 
 impl Drop for DynObj {
     fn drop(&mut self) {
-        release(mem::replace(&mut self.inner, Value::Unit));
+        release(&mut self.inner);
     }
 }
 

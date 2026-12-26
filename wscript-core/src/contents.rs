@@ -52,22 +52,30 @@ impl Drop for Nested<'_> {
     }
 }
 
-/// Drop `contents` without a native stack use that grows with the nesting.
+/// Empty `contents` without a native stack use that grows with the nesting.
 #[inline]
-pub(crate) fn release<T: 'static>(contents: T) {
+pub(crate) fn release<T: Release>(contents: &mut T) {
+    if contents.is_flat() {
+        return;
+    }
     RELEASES.with(|releases| {
         let outer = releases.depth.get();
         if outer >= MAX_RELEASE_DEPTH {
-            releases.pending.borrow_mut().push(Box::new(contents));
+            defer(releases, Box::new(contents.take()));
             return;
         }
         releases.depth.set(outer + 1);
         let _nested = Nested { releases, outer };
-        drop(contents);
+        contents.clear();
         if outer == 0 && !releases.pending.borrow().is_empty() {
             release_pending(releases);
         }
     });
+}
+
+#[cold]
+fn defer(releases: &Releases, contents: Box<dyn Any>) {
+    releases.pending.borrow_mut().push(contents);
 }
 
 /// Empty the work list. Each entry can put new ones on it.
@@ -85,17 +93,20 @@ fn release_pending(releases: &Releases) {
     drop(mem::take(&mut **releases.pending.borrow_mut()));
 }
 
-/// What [`Contents`] can hold.
+/// What a value holds and [`release`] can empty.
 pub trait Release: 'static {
     /// Move the contents out, and leave a value that owns no other.
     fn take(&mut self) -> Self;
+
+    /// Drop the contents where they are.
+    fn clear(&mut self);
 
     /// Whether the contents are cheaply seen to own no other value that
     /// could nest. `false` is always correct.
     fn is_flat(&self) -> bool;
 }
 
-/// The longest list that [`Release::is_flat`] looks through. For a longer
+/// The longest list or map that [`Release::is_flat`] looks through. For a longer
 /// one the cost of [`release`] is small next to that of its elements.
 const MAX_FLAT_SCAN: usize = 8;
 
@@ -103,6 +114,11 @@ impl Release for Vec<Value> {
     #[inline]
     fn take(&mut self) -> Self {
         mem::take(self)
+    }
+
+    #[inline]
+    fn clear(&mut self) {
+        self.clear();
     }
 
     #[inline]
@@ -118,8 +134,13 @@ impl Release for BTreeMap<Key, Value> {
     }
 
     #[inline]
+    fn clear(&mut self) {
+        self.clear();
+    }
+
+    #[inline]
     fn is_flat(&self) -> bool {
-        self.is_empty()
+        self.len() <= MAX_FLAT_SCAN && self.values().all(Value::is_flat)
     }
 }
 
@@ -127,6 +148,11 @@ impl Release for Value {
     #[inline]
     fn take(&mut self) -> Self {
         mem::replace(self, Value::Unit)
+    }
+
+    #[inline]
+    fn clear(&mut self) {
+        *self = Value::Unit;
     }
 
     #[inline]
@@ -141,6 +167,21 @@ impl Release for Value {
                 | Value::Str(_)
                 | Value::WeakRef(_)
         )
+    }
+}
+
+/// A host value, which can hold script values.
+impl Release for Box<dyn Any> {
+    fn take(&mut self) -> Self {
+        mem::replace(self, Box::new(()))
+    }
+
+    fn clear(&mut self) {
+        *self = Box::new(());
+    }
+
+    fn is_flat(&self) -> bool {
+        false
     }
 }
 
@@ -167,10 +208,7 @@ impl<T: Release> Deref for Contents<T> {
 impl<T: Release> Drop for Contents<T> {
     #[inline]
     fn drop(&mut self) {
-        let contents = self.0.get_mut();
-        if !contents.is_flat() {
-            release(contents.take());
-        }
+        release(self.0.get_mut());
     }
 }
 
