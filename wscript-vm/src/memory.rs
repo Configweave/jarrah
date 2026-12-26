@@ -121,7 +121,10 @@ impl Memory {
     /// object that the ledger counts.
     fn insert(&mut self, v: &Value) -> bool {
         let (address, handle) = match v {
-            Value::Str(s) => (Rc::as_ptr(s) as *const u8 as usize, Handle::Str(Rc::downgrade(s))),
+            Value::Str(s) => (
+                Rc::as_ptr(s) as *const u8 as usize,
+                Handle::Str(Rc::downgrade(s)),
+            ),
             Value::Cell(c) => (address(c), Handle::Cell(Rc::downgrade(c))),
             Value::List(x) => (address(x), Handle::Weak(WeakValue::List(Rc::downgrade(x)))),
             Value::Map(x) => (address(x), Handle::Weak(WeakValue::Map(Rc::downgrade(x)))),

@@ -23,7 +23,7 @@ ergo_assoc_fns 125 ok
 ergo_assoc_fns_err - compile-error
 ergo_compound_assign 158 ok
 ergo_fmt_spec_err - compile-error
-ergo_fmt_specs 317 ok
+ergo_fmt_specs 321 ok
 eval_order_assign 1515 ok
 eval_order_operands 1396 ok
 lang_generics 417 ok
