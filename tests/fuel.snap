@@ -23,6 +23,8 @@ ergo_assoc_fns_err - compile-error
 ergo_compound_assign 122 ok
 ergo_fmt_spec_err - compile-error
 ergo_fmt_specs 68 ok
+eval_order_assign 466 ok
+eval_order_operands 494 ok
 lang_generics 271 ok
 lang_generics_err - compile-error
 lang_generics_err2 - compile-error
@@ -47,7 +49,8 @@ m2_closures 73 ok
 m2_containers 106 ok
 m2_enums_match 103 ok
 m2_exhaustiveness - compile-error
-m2_for_loops 455 ok
+m2_for_loops 453 ok
+m2_inclusive_range 78 ok
 m2_option_result 251 ok
 m2_strings 46 ok
 m2_structs 60 ok
