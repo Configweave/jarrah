@@ -446,6 +446,20 @@ fn lsp_honors_the_manifest_src_roots() {
         "the fixture is clean in the editor, as it is in `wscript check`: {diags}"
     );
 
+    // helper::double(21) points to the whole function in scripts/helper.wscript.
+    let position = r#""position":{"line":5,"character":14}"#;
+    let id = lsp.request(
+        "textDocument/definition",
+        &format!(r#"{{"textDocument":{{"uri":"{entry_uri}"}},{position}}}"#),
+    );
+    let def = lsp.read_until(&format!("\"id\":{id}"));
+    assert!(
+        def.contains(&format!("{root_uri}/scripts/helper.wscript"))
+            && def.contains(r#""start":{"line":0,"character":0}"#)
+            && def.contains(r#""end":{"line":0,"character":34}"#),
+        "expected the definition of double in helper.wscript: {def}"
+    );
+
     lsp.request("shutdown", "null");
     lsp.notify("exit", "null");
 }
