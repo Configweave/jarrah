@@ -133,7 +133,7 @@ impl Damageable for Point {
   - enum destructuring (all three variant kinds), struct destructuring
   - or-patterns (`A | B`), guards (`pat if cond`)
 - `if let pat = expr { ... } else { ... }` and `let pat = expr else { ... }` (else block must diverge).
-- **Deferred past v1:** range patterns, `@` bindings. Nested patterns should work, but exhaustiveness analysis is only *guaranteed* to one level of nesting in v1 — deeper nesting may conservatively require `_`. Flag this in diagnostics rather than silently miscounting. This is a known risk area; budget time for it.
+- **Deferred past v1:** range patterns, `@` bindings. Nested patterns should work, but exhaustiveness analysis is only *guaranteed* to one level of nesting in v1 — deeper nesting may conservatively require `_`. A match whose analysis reaches the compiler's step limit also requires a catch-all arm (`E0281`). Flag this in diagnostics rather than silently miscounting. This is a known risk area; budget time for it.
 
 ### 3.5 Error handling
 
@@ -197,6 +197,7 @@ remain future stages; the rest of this section records the v1 stance.)*
 - **Pure reference counting. Cycles leak. This is accepted and documented.**
 - `weak[T]` in the language (create via `weak(x)`, read via `.upgrade() -> Option[T]`) for back-references in cyclic structures.
 - No cycle collector in v1 or planned. A debug-mode leak/cycle detector is a *possible* future CLI tool, not a runtime feature.
+- Releasing a value does not recurse once per nesting level: past a fixed depth the VM uses a work list, so a deeply nested value cannot overflow the native stack when it is dropped.
 
 ### 4.3 Threading
 
