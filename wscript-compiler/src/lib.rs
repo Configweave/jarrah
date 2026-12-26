@@ -290,12 +290,13 @@ pub fn compile_entry(
             });
         }
         let asts: Vec<&ast::SourceFile> = files.iter().map(|f| &f.parse.file).collect();
-        let (mut unit, ices) = emit::emit_files(&asts, &checked);
-        // A node the checker should have resolved but did not. The script
-        // is fine; the compiler is not. Surfaced as a diagnostic so an
-        // embedder gets an error rather than a wrong program.
-        if !ices.is_empty() {
-            diags.extend(ices);
+        let (mut unit, emit_diags) = emit::emit_files(&asts, &checked);
+        // Either a function too large for the bytecode format, or a node
+        // the checker should have resolved but did not. In the second case
+        // the script is fine and the compiler is not. Both are diagnostics,
+        // so an embedder gets an error rather than a wrong program.
+        if !emit_diags.is_empty() {
+            diags.extend(emit_diags);
             return Err(CompileFailure {
                 diags,
                 sources: files.into_iter().map(|f| (f.display, f.src)).collect(),

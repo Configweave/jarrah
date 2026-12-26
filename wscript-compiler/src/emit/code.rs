@@ -40,6 +40,17 @@ use crate::check::LocalId;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Reg(pub u16);
 
+/// `n` as an instruction operand: a register, a count or an index.
+///
+/// Every operand of the format is 16 bits wide. A number that does not fit
+/// becomes `u16::MAX` rather than wrapping onto a register in use, and it
+/// never reaches the VM. For registers and window sizes,
+/// [`RegAlloc::frame_size`] refuses the function. For tags and field
+/// indices, the checker has refused the type declaration (`check_def_sizes`).
+pub fn operand(n: usize) -> u16 {
+    u16::try_from(n).unwrap_or(u16::MAX)
+}
+
 /// A temp register owned by the scope that allocated it: free to write to,
 /// and invalid once that scope releases.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -59,23 +70,23 @@ impl Scratch {
 /// scope, and every allocation made inside that scope comes from above it.
 #[derive(Clone, Copy, Debug)]
 pub struct Window {
-    base: Reg,
-    n: u16,
+    base: usize,
+    n: usize,
 }
 
 impl Window {
     pub fn base(self) -> Reg {
-        self.base
+        Reg(operand(self.base))
     }
 
     /// Slot `i` of the window.
-    pub fn at(self, i: u16) -> Reg {
+    pub fn at(self, i: usize) -> Reg {
         assert!(i < self.n, "window slot {i} of {}", self.n);
-        Reg(self.base.0 + i)
+        Reg(operand(self.base + i))
     }
 
     pub fn len(self) -> u16 {
-        self.n
+        operand(self.n)
     }
 }
 
@@ -123,23 +134,28 @@ impl ValueReg {
 
 /// A point in the temp stack to release back to. See [`RegAlloc::mark`].
 #[derive(Clone, Copy, Debug)]
-pub struct Mark(u16);
+pub struct Mark(usize);
 
 /// The frame's register file: fixed slots for locals and capture cells,
 /// with temps allocated stack-style above them.
+///
+/// Counted in `usize`, so that a function with more registers than an
+/// operand can name is measured rather than wrapped. The registers handed out
+/// past that point are wrong ([`operand`]), and [`RegAlloc::frame_size`] is
+/// where the function is refused.
 pub struct RegAlloc {
     /// First capture-cell register (`n_locals`).
-    cap_base: u16,
+    cap_base: usize,
     /// First free temp.
-    top: u16,
+    top: usize,
     /// High-water mark: the frame size the VM must allocate for this
     /// function. Every register operand the emitter produces is below it —
     /// the contract `wscript_core::verify` checks.
-    high: u16,
+    high: usize,
 }
 
 impl RegAlloc {
-    pub fn new(n_locals: u16, n_caps: u16) -> RegAlloc {
+    pub fn new(n_locals: usize, n_caps: usize) -> RegAlloc {
         let base = n_locals + n_caps;
         RegAlloc {
             cap_base: n_locals,
@@ -150,19 +166,19 @@ impl RegAlloc {
 
     /// A local's register. `LocalId` *is* the frame slot (ADR-0001).
     pub fn local(&self, local: LocalId) -> Reg {
-        Reg(local as u16)
+        Reg(operand(local as usize))
     }
 
     /// The local that lives in `reg`: the inverse of [`Self::local`].
     /// `None` for a capture cell or a temp.
     pub fn local_at(&self, reg: Reg) -> Option<LocalId> {
-        (reg.0 < self.cap_base).then_some(LocalId::from(reg.0))
+        (usize::from(reg.0) < self.cap_base).then_some(LocalId::from(reg.0))
     }
 
     /// The register a closure's capture cell was loaded into by the
     /// prologue.
     pub fn capture(&self, slot: u16) -> Reg {
-        Reg(self.cap_base + slot)
+        Reg(operand(self.cap_base + usize::from(slot)))
     }
 
     pub fn mark(&self) -> Mark {
@@ -181,23 +197,28 @@ impl RegAlloc {
     }
 
     pub fn scratch(&mut self) -> Scratch {
-        Scratch(Reg(self.take(1)))
+        Scratch(Reg(operand(self.take(1))))
     }
 
-    pub fn window(&mut self, n: u16) -> Window {
+    pub fn window(&mut self, n: usize) -> Window {
         Window {
-            base: Reg(self.take(n)),
+            base: self.take(n),
             n,
         }
     }
 
     /// The frame size for the emitted proto. At least one register: a
     /// function with no locals still returns something.
-    pub fn frame_size(&self) -> u16 {
-        self.high.max(1)
+    ///
+    /// `Err` is the number of registers the function needs, when that is more
+    /// than `u16::MAX`: the body has operands that name the wrong register,
+    /// and must not run.
+    pub fn frame_size(&self) -> Result<u16, usize> {
+        let size = self.high.max(1);
+        u16::try_from(size).map_err(|_| size)
     }
 
-    fn take(&mut self, n: u16) -> u16 {
+    fn take(&mut self, n: usize) -> usize {
         let base = self.top;
         self.top += n;
         self.high = self.high.max(self.top);
@@ -414,11 +435,11 @@ mod tests {
         let w = r.window(2);
         assert_eq!(a.reg(), Reg(3));
         assert_eq!((w.at(0), w.at(1)), (Reg(4), Reg(5)));
-        assert_eq!(r.frame_size(), 6);
+        assert_eq!(r.frame_size(), Ok(6));
 
         r.release(mark);
         assert_eq!(r.scratch().reg(), Reg(3), "the temp stack unwound");
-        assert_eq!(r.frame_size(), 6, "but the frame is sized for the peak");
+        assert_eq!(r.frame_size(), Ok(6), "but the frame is sized for the peak");
     }
 
     #[test]
@@ -430,6 +451,34 @@ mod tests {
         assert_eq!(r.capture(0), Reg(2));
         assert_eq!(r.capture(1), Reg(3));
         assert_eq!(r.scratch().reg(), Reg(4), "temps start above the cells");
+    }
+
+    /// The last frame that fits, and one register more — by a temp, by a
+    /// window, and by locals and capture cells that only overflow together.
+    #[test]
+    fn a_frame_past_the_operand_width_is_refused() {
+        const MAX: usize = u16::MAX as usize;
+
+        let mut r = RegAlloc::new(MAX - 1, 0);
+        assert_eq!(r.scratch().reg(), Reg(u16::MAX - 1));
+        assert_eq!(r.frame_size(), Ok(u16::MAX));
+        r.scratch();
+        assert_eq!(r.frame_size(), Err(MAX + 1));
+
+        let mut r = RegAlloc::new(1, 0);
+        let mark = r.mark();
+        let w = r.window(MAX - 1);
+        assert_eq!((w.base(), w.len()), (Reg(1), u16::MAX - 1));
+        assert_eq!(w.at(MAX - 2), Reg(u16::MAX - 1));
+        assert_eq!(r.frame_size(), Ok(u16::MAX));
+        r.release(mark);
+        // 65,536 slots used to wrap to an empty window.
+        let w = r.window(MAX + 1);
+        assert_eq!(w.at(MAX), Reg(u16::MAX), "past the end, not wrapped");
+        r.release(mark);
+        assert_eq!(r.frame_size(), Err(MAX + 2), "releasing does not undo it");
+
+        assert_eq!(RegAlloc::new(40_000, 30_000).frame_size(), Err(70_000));
     }
 
     /// An empty window reserves nothing; the next allocation starts where
