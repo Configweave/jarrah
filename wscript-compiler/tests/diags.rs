@@ -278,7 +278,12 @@ const REST_IN_TWO: &str = "P { f0: true, .. } => 3,\nP { f0: false, .. } => 4,";
 
 #[test]
 fn match_check_is_quick_with_a_catch_all_arm() {
-    for last in ["_ => 3,", "other => 3,", "P { .. } => 3,", "_ => 3,\n_ => 4,"] {
+    for last in [
+        "_ => 3,",
+        "other => 3,",
+        "P { .. } => 3,",
+        "_ => 3,\n_ => 4,",
+    ] {
         let codes = codes_within_deadline(match_on_bool_pairs(30, last));
         assert!(codes.is_empty(), "{last}: {codes:?}");
     }
@@ -317,9 +322,7 @@ fn match_check_is_exact_below_the_step_limit() {
     let n = 1000;
     let variants: String = (0..n).map(|i| format!("V{i}(int), ")).collect();
     let src = |arms: usize| {
-        let arms: String = (0..arms)
-            .map(|i| format!("E::V{i}(_) => {i},\n"))
-            .collect();
+        let arms: String = (0..arms).map(|i| format!("E::V{i}(_) => {i},\n")).collect();
         format!(
             "enum E {{ {variants} }}\nfn f(e: E) -> int {{ match e {{\n{arms}}} }}\nfn main() {{}}"
         )
