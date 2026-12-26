@@ -1088,7 +1088,10 @@ impl Vm {
             }
         } else if let Some(p) = spec.prec {
             match v {
-                Value::Float(f) => format!("{f:.p$}"),
+                Value::Float(f) => {
+                    self.charge_bytes(p)?;
+                    format!("{f:.p$}")
+                }
                 Value::Str(_) => self.display_value(v)?.chars().take(p).collect(),
                 other => {
                     return Err(self.fault(format!(

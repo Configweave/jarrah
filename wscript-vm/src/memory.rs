@@ -2,7 +2,7 @@
 //!
 //! With a limit, the VM keeps a **ledger**: one entry for each heap object
 //! that the script made or was given, with its size in bytes. An entry does
-//! not keep the object alive (a string is the exception, see [`Handle`]).
+//! not keep the object alive, so a value can be in the ledgers of two VMs.
 //! When the sum passes the limit, a **sweep** drops the entries of dead
 //! objects and measures the live ones again. If the sum is still too high,
 //! the script faults.
@@ -37,18 +37,18 @@ pub(crate) const ENTRY_BYTES: usize = 2 * (size_of::<Key>() + VALUE_BYTES);
 
 /// How the ledger refers to an object.
 enum Handle {
-    /// Strong, because a weak reference to an `Rc<str>` keeps all of its
-    /// bytes allocated anyway. The string is dead when this is the last one.
-    Str(Rc<str>),
+    /// The bytes of a dead string stay allocated until the sweep, because
+    /// they are in one allocation with the reference counts.
+    Str(Weak<str>),
     Weak(WeakValue),
     Cell(Weak<RefCell<Value>>),
 }
 
 impl Handle {
-    /// The object, or `None` when only the ledger still refers to it.
+    /// The object, or `None` when nothing refers to it any more.
     fn live(&self) -> Option<Value> {
         match self {
-            Handle::Str(s) => (Rc::strong_count(s) > 1).then(|| Value::Str(s.clone())),
+            Handle::Str(s) => s.upgrade().map(Value::Str),
             Handle::Weak(w) => w.upgrade(),
             Handle::Cell(c) => c.upgrade().map(Value::Cell),
         }
@@ -73,7 +73,7 @@ pub(crate) struct Memory {
     held: usize,
     /// By address. An address cannot be used again while its entry exists,
     /// because the handle keeps the allocation (for a container only the
-    /// header, not the contents).
+    /// header, for a string all of it).
     entries: HashMap<usize, Entry>,
 }
 
@@ -121,7 +121,7 @@ impl Memory {
     /// object that the ledger counts.
     fn insert(&mut self, v: &Value) -> bool {
         let (address, handle) = match v {
-            Value::Str(s) => (Rc::as_ptr(s) as *const u8 as usize, Handle::Str(s.clone())),
+            Value::Str(s) => (Rc::as_ptr(s) as *const u8 as usize, Handle::Str(Rc::downgrade(s))),
             Value::Cell(c) => (address(c), Handle::Cell(Rc::downgrade(c))),
             Value::List(x) => (address(x), Handle::Weak(WeakValue::List(Rc::downgrade(x)))),
             Value::Map(x) => (address(x), Handle::Weak(WeakValue::Map(Rc::downgrade(x)))),

@@ -213,6 +213,27 @@ fn values_of_the_host_count() {
 }
 
 #[test]
+fn a_string_that_two_vms_had_is_garbage_after_both() {
+    let ctx = Context::new();
+    let unit = ctx
+        .compile(
+            "fn make() -> string { \"x\".repeat(100000) }\n\
+             fn size(s: string) -> int { s.len() }\n\
+             fn main() {}",
+        )
+        .unwrap();
+    let (mut a, mut b) = (vm(&ctx, MIB), vm(&ctx, MIB));
+    // 10 MB in total, one string at a time.
+    for round in 0..100 {
+        let s = a
+            .call_values(&unit, "make", vec![])
+            .unwrap_or_else(|e| panic!("round {round}, first VM: {e}"));
+        b.call_values(&unit, "size", vec![s])
+            .unwrap_or_else(|e| panic!("round {round}, second VM: {e}"));
+    }
+}
+
+#[test]
 fn the_vm_and_the_host_go_on_after_the_fault() {
     let ctx = Context::new().module(hosts());
     let unit = ctx

@@ -372,7 +372,8 @@ impl Vm {
     /// Copies cost more: 1 fuel for each byte of a string and for each
     /// element of a list or a map that an operator or a builtin copies.
     /// That covers `+` and interpolation on strings, `print`/`str`/`fmt` of
-    /// strings, the string methods that return a new string or list, the
+    /// strings, the width and the float precision of a `fmt` placeholder,
+    /// the string methods that return a new string or list, the
     /// list and map methods that return a new collection, and the ones that
     /// first copy the receiver (`contains`, `index_of`, `sum`, `min`, `max`
     /// and each method that takes a function). `sort` costs `n * log2(n)`

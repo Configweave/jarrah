@@ -90,8 +90,9 @@ pub struct VmConfig {
     /// host functions count from the moment that a script gets them.
     ///
     /// Not counted: the compiled script, the contents of opaque host
-    /// values, what a host function allocates for itself, and the few bytes
-    /// that a dead value keeps while a `weak` still refers to it.
+    /// values, what a host function allocates for itself, what the host puts
+    /// into a value that the script already has (`Shared::set`), and the few
+    /// bytes that a dead value keeps while a `weak` still refers to it.
     ///
     /// The sizes are close estimates, not those of the allocator. The size of
     /// a large copy is checked before it is made, and small allocations can
@@ -290,7 +291,8 @@ impl Vm {
     /// Copies cost more: 1 fuel for each byte of a string and for each
     /// element of a list or a map that an operator or a builtin copies.
     /// That covers `+` and interpolation on strings, `print`/`str`/`fmt` of
-    /// strings, the string methods that return a new string or list, the
+    /// strings, the width and the float precision of a `fmt` placeholder,
+    /// the string methods that return a new string or list, the
     /// list and map methods that return a new collection, and the ones that
     /// first copy the receiver (`contains`, `index_of`, `sum`, `min`, `max`
     /// and each method that takes a function). `sort` costs `n * log2(n)`

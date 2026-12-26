@@ -535,6 +535,19 @@ fn copies_charge_per_byte_and_element() {
     }
 }
 
+#[test]
+fn a_format_spec_charges_the_width_and_the_precision() {
+    let ctx = Context::new();
+    let fmt = |spec: &str| {
+        cost(
+            &ctx,
+            &format!("fn main() {{ let s = fmt(\"{{:{spec}}}\", 1.5) }}"),
+        )
+    };
+    assert_eq!(fmt("300") - fmt("100"), 200);
+    assert_eq!(fmt(".300") - fmt(".100"), 200);
+}
+
 /// Run `body` with a tank that pays for its instructions many times over,
 /// but not for the data that it makes.
 fn exhausts(body: &str) {
