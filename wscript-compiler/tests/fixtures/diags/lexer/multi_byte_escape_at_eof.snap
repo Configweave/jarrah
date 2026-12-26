@@ -1,0 +1,12 @@
+E0004  1:21-1:24
+  unknown escape sequence `\é`
+  help: supported escapes: \n \t \r \0 \\ \" \' \u{...}
+
+E0002  1:21-1:24
+  unterminated string literal
+  help: close the string with `"` before the end of the line
+
+E0100  1:11-1:12
+  unclosed block: missing `}`
+  help: the parser expected different syntax here; see the language tour
+

@@ -1,0 +1,8 @@
+E0004  1:21-1:24
+  unknown escape sequence `\é`
+  help: supported escapes: \n \t \r \0 \\ \" \' \u{...}
+
+E0005  1:21-1:25
+  empty char literal
+  help: char literals hold exactly one character, e.g. `'a'`
+
