@@ -10,6 +10,8 @@ Three data formats parse into one shared dynamic [`Value`](../references/fact_va
 
 TOML serialization fails on `Null` anywhere and on non-map top levels. XML uses a documented mapping: attributes under `"@attrs"`, text under `"#text"`, repeated child elements collapse into a `List`.
 
+`xml::parse` returns an `Err` for a document that is not correct: an element that is not closed, a second root element, text outside the root element, or a name that XML does not allow. `xml::to_string` and `to_string_pretty` return an `Err` when an element or attribute name is not valid XML, or when the root key holds a list that does not give exactly one element. In both directions elements can be nested at most 128 levels deep.
+
 ## Examples
 
 ### Config tool — JSON in, TOML out via the shared Value
