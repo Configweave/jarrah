@@ -536,6 +536,31 @@ fn copies_charge_per_byte_and_element() {
 }
 
 #[test]
+fn a_search_charges_only_the_elements_it_looks_at() {
+    // The first element decides, so the length does not matter.
+    for op in [
+        "cs.contains('x')",
+        "cs.index_of('x')",
+        "cs.any(|c| true)",
+        "cs.all(|c| false)",
+        "cs.find(|c| true)",
+        "cs.position(|c| true)",
+    ] {
+        assert_eq!(cost_of(op, 100), cost_of(op, 300), "`{op}`");
+    }
+}
+
+#[test]
+fn a_search_of_a_list_that_grows_exhausts_the_tank() {
+    for search in ["any", "find", "position", "count"] {
+        exhausts(&format!(
+            "let xs = [1]\nlet r = xs.{search}(|x| {{ xs.push(x)\nfalse }})"
+        ));
+    }
+    exhausts("let xs = [1]\nlet r = xs.all(|x| { xs.push(x)\ntrue })");
+}
+
+#[test]
 fn a_format_spec_charges_the_width_and_the_precision() {
     let ctx = Context::new();
     let fmt = |spec: &str| {
