@@ -25,4 +25,4 @@ wscript-macros.workspace = true
 regex = { version = "1", optional = true }
 serde_json = { version = "1", optional = true }
 toml = { version = "1", optional = true }
-quick-xml = { version = "0.41", optional = true }
+quick-xml = { version = "0.43", optional = true }
