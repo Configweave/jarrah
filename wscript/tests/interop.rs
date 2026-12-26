@@ -79,6 +79,15 @@ fn fmt_literal_keeps_brace_escapes() {
 }
 
 #[test]
+fn unit_handle_checks_the_return_type_at_lookup() {
+    let unit = Context::new().compile("fn main() -> int { 1 }").unwrap();
+    assert!(matches!(
+        unit.fn_handle::<(), ()>("main"),
+        Err(Error::Signature(_))
+    ));
+}
+
+#[test]
 fn host_fns_and_consts() {
     let ctx = Context::new().module(term_module());
     let unit = ctx
