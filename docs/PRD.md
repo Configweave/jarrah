@@ -133,7 +133,7 @@ impl Damageable for Point {
   - enum destructuring (all three variant kinds), struct destructuring
   - or-patterns (`A | B`), guards (`pat if cond`)
 - `if let pat = expr { ... } else { ... }` and `let pat = expr else { ... }` (else block must diverge).
-- **Deferred past v1:** range patterns, `@` bindings. Nested patterns should work, but exhaustiveness analysis is only *guaranteed* to one level of nesting in v1 — deeper nesting may conservatively require `_`. Flag this in diagnostics rather than silently miscounting. This is a known risk area; budget time for it.
+- **Deferred past v1:** range patterns, `@` bindings. Nested patterns should work, but exhaustiveness analysis is only *guaranteed* to one level of nesting in v1 — deeper nesting may conservatively require `_`. A match whose analysis reaches the compiler's step limit also requires a catch-all arm (`E0281`). Flag this in diagnostics rather than silently miscounting. This is a known risk area; budget time for it.
 
 ### 3.5 Error handling
 

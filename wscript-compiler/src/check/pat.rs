@@ -6,6 +6,10 @@
 //! struct / bool / literal patterns, and conservatively requires `_` for
 //! scrutinee positions that cannot be destructured. Guarded arms never
 //! count toward exhaustiveness.
+//!
+//! The analysis is exponential in the worst case, so it runs under a step
+//! limit ([`MATCH_CHECK_STEPS`]). A match that reaches the limit needs a `_`
+//! arm, and its remaining arms are not checked for reachability.
 
 use wscript_core::defs::{self, DefId, DefKind, Factor, VariantKind};
 use wscript_core::types::Type;
@@ -13,6 +17,13 @@ use wscript_core::types::Type;
 use crate::ast::*;
 
 use super::{Checker, PatLowering};
+
+/// Work that one analysis of a `match` may do, in the units of [`Steps`].
+/// The reachability of the arms and the exhaustiveness get this much each.
+///
+/// Far above what a hand-written match needs, and low enough that a match
+/// that reaches it still fails in a fraction of a second in a debug build.
+const MATCH_CHECK_STEPS: usize = 10_000_000;
 
 // ------------------------------------------------------------ checking
 
@@ -457,15 +468,24 @@ impl<'a> Checker<'a> {
         let scrut_ty = self.check_expr(scrutinee, None);
         let rt = self.resolve(&scrut_ty);
         let mut result: Option<Type> = None;
-        let mut unguarded: Vec<Vec<DPat>> = Vec::new();
+        let mut unguarded: Vec<DPat> = Vec::new();
+        // One budget for all arms: a budget for each arm would let the total
+        // grow with the number of arms.
+        let mut arm_steps = Steps::new();
+        // An unguarded catch-all arm covers every case, whatever the other
+        // arms are, so after it there is nothing to analyse.
+        let mut covered = false;
         for arm in arms {
             let body_ty = self.in_scope(|c| {
                 c.check_pattern(&arm.pat, &scrut_ty);
-                let row = vec![c.lower_pattern(&arm.pat)];
-                if !unguarded.is_empty()
-                    && c.is_useful(&unguarded, &row, std::slice::from_ref(&rt))
-                        .is_none()
-                {
+                let row = c.lower_pattern(&arm.pat);
+                let unreachable = covered
+                    || (!unguarded.is_empty()
+                        && matches!(
+                            c.find_uncovered(&unguarded, &row, &rt, &mut arm_steps),
+                            Ok(None)
+                        ));
+                if unreachable {
                     c.warn(
                         "W0002",
                         arm.pat.span,
@@ -481,6 +501,7 @@ impl<'a> Checker<'a> {
                     None => false,
                 };
                 if !guarded {
+                    covered |= row.is_catch_all();
                     unguarded.push(row);
                 }
                 c.check_expr(&arm.body, expect)
@@ -502,22 +523,30 @@ impl<'a> Checker<'a> {
             }
         }
         // Exhaustiveness (PRD §3.4: compile error on missing variants).
-        if !matches!(rt, Type::Error)
-            && let Some(witness) =
-                self.is_useful(&unguarded, &[DPat::Wild], std::slice::from_ref(&rt))
-        {
-            let w = witness.first().cloned().unwrap_or_else(|| "_".into());
-            let ts = self.ty_str(&rt);
-            self.error_help(
-                "E0260",
-                e.span,
-                format!("non-exhaustive match: pattern `{w}` is not covered"),
-                format!(
-                    "add an arm matching `{w}`, or a trailing `_ => ...` arm; note \
-                         that arms with `if` guards never count toward exhaustiveness \
-                         (matching on `{ts}`)"
+        if !matches!(rt, Type::Error) && !covered {
+            match self.find_uncovered(&unguarded, &DPat::Wild, &rt, &mut Steps::new()) {
+                Ok(None) => {}
+                Ok(Some(w)) => {
+                    let ts = self.ty_str(&rt);
+                    self.error_help(
+                        "E0260",
+                        e.span,
+                        format!("non-exhaustive match: pattern `{w}` is not covered"),
+                        format!(
+                            "add an arm matching `{w}`, or a trailing `_ => ...` arm; note \
+                             that arms with `if` guards never count toward exhaustiveness \
+                             (matching on `{ts}`)"
+                        ),
+                    );
+                }
+                Err(StepLimit) => self.error_help(
+                    "E0281",
+                    e.span,
+                    "match is too complex to check that its arms cover every case",
+                    "add a trailing `_ => ...` arm without an `if` guard, or split the \
+                     match into smaller ones",
                 ),
-            );
+            }
         }
         result.unwrap_or(Type::Never)
     }
@@ -610,86 +639,123 @@ impl<'a> Checker<'a> {
             .unwrap_or(0)
     }
 
+    /// Find a value of type `ty` that `pat` matches and no pattern of `rows`
+    /// does, rendered as a pattern. `None` means that `rows` cover `pat`.
+    fn find_uncovered(
+        &self,
+        rows: &[DPat],
+        pat: &DPat,
+        ty: &Type,
+        steps: &mut Steps,
+    ) -> Result<Option<String>, StepLimit> {
+        steps.take(rows.len())?;
+        let matrix: Vec<Vec<&DPat>> = rows.iter().map(|p| vec![p]).collect();
+        let witness = self.is_useful(&matrix, &[pat], std::slice::from_ref(ty), steps)?;
+        Ok(witness.map(|w| w.first().cloned().unwrap_or_else(|| "_".into())))
+    }
+
     /// Is pattern vector `v` useful w.r.t. `matrix`? Returns a witness
     /// (one rendered pattern per column) of a value matched by `v` but no
     /// row — i.e. for `v = [_]`, a missing case.
-    fn is_useful(&self, matrix: &[Vec<DPat>], v: &[DPat], tys: &[Type]) -> Option<Vec<String>> {
-        if v.is_empty() {
-            return if matrix.is_empty() {
-                Some(vec![])
-            } else {
-                None
-            };
-        }
+    fn is_useful<'p>(
+        &self,
+        matrix: &[Vec<&'p DPat>],
+        v: &[&'p DPat],
+        tys: &[Type],
+        steps: &mut Steps,
+    ) -> Result<Option<Vec<String>>, StepLimit> {
+        steps.take(1 + v.len())?;
+        let Some((&head, rest)) = v.split_first() else {
+            return Ok(matrix.is_empty().then(Vec::new));
+        };
         let head_ty = self.resolve(&tys[0]);
-        match &v[0] {
+        match head {
             DPat::Or(alts) => {
                 for alt in alts {
-                    let mut candidate = vec![alt.clone()];
-                    candidate.extend_from_slice(&v[1..]);
-                    if let Some(w) = self.is_useful(matrix, &candidate, tys) {
-                        return Some(w);
+                    let candidate = prepend([alt], rest);
+                    if let Some(w) = self.is_useful(matrix, &candidate, tys, steps)? {
+                        return Ok(Some(w));
                     }
                 }
-                None
+                Ok(None)
             }
             DPat::Ctor(c, args) => {
-                let spec = specialize_matrix(matrix, c);
-                let mut sub_tys = self.ctor_arg_types(c, &head_ty);
-                sub_tys.extend_from_slice(&tys[1..]);
-                let mut sub_v = args.clone();
-                sub_v.extend_from_slice(&v[1..]);
-                let w = self.is_useful(&spec, &sub_v, &sub_tys)?;
-                let (head_w, rest_w) = w.split_at(c.arity());
-                let mut out = vec![self.render_ctor(c, head_w)];
-                out.extend_from_slice(rest_w);
-                Some(out)
+                let sub_v = prepend(args, rest);
+                self.is_ctor_useful(matrix, c, &sub_v, &head_ty, &tys[1..], steps)
             }
             DPat::Wild => {
                 let used = used_ctors(matrix);
                 let universe = self.ctor_universe(&head_ty);
-                match &universe {
-                    Universe::Finite(all)
-                        if all.iter().all(|c| used.iter().any(|u| ctor_eq(u, c))) =>
-                    {
-                        // Complete signature: try each constructor.
+                // The first constructor that no row names, if there is one.
+                let missing = match &universe {
+                    Universe::Finite(all) => {
+                        steps.take(all.len())?;
+                        let mut missing = None;
                         for c in all {
-                            let spec = specialize_matrix(matrix, c);
-                            let mut sub_tys = self.ctor_arg_types(c, &head_ty);
-                            sub_tys.extend_from_slice(&tys[1..]);
-                            let mut sub_v = vec![DPat::Wild; c.arity()];
-                            sub_v.extend_from_slice(&v[1..]);
-                            if let Some(w) = self.is_useful(&spec, &sub_v, &sub_tys) {
-                                let (head_w, rest_w) = w.split_at(c.arity());
-                                let mut out = vec![self.render_ctor(c, head_w)];
-                                out.extend_from_slice(rest_w);
-                                return Some(out);
+                            steps.take(used.len())?;
+                            if !used.iter().any(|u| ctor_eq(u, c)) {
+                                missing = Some(c);
+                                break;
                             }
                         }
-                        None
+                        if missing.is_none() {
+                            // Complete signature: try each constructor.
+                            for c in all {
+                                let sub_v = prepend(wilds(c.arity()), rest);
+                                let w = self.is_ctor_useful(
+                                    matrix,
+                                    c,
+                                    &sub_v,
+                                    &head_ty,
+                                    &tys[1..],
+                                    steps,
+                                )?;
+                                if w.is_some() {
+                                    return Ok(w);
+                                }
+                            }
+                            return Ok(None);
+                        }
+                        missing
                     }
-                    _ => {
-                        // Incomplete signature: take the default matrix.
-                        let def_matrix = default_matrix(matrix);
-                        let w = self.is_useful(&def_matrix, &v[1..], &tys[1..])?;
-                        let missing = match &universe {
-                            Universe::Finite(all) => all
-                                .iter()
-                                .find(|c| !used.iter().any(|u| ctor_eq(u, c)))
-                                .map(|c| {
-                                    let wilds = vec!["_".to_string(); c.arity()];
-                                    self.render_ctor(c, &wilds)
-                                })
-                                .unwrap_or_else(|| "_".into()),
-                            Universe::Infinite => "_".into(),
-                        };
-                        let mut out = vec![missing];
-                        out.extend(w);
-                        Some(out)
-                    }
-                }
+                    Universe::Infinite => None,
+                };
+                // Incomplete signature: take the default matrix.
+                let def_matrix = default_matrix(matrix, steps)?;
+                let Some(w) = self.is_useful(&def_matrix, rest, &tys[1..], steps)? else {
+                    return Ok(None);
+                };
+                let mut out = vec![match missing {
+                    Some(c) => self.render_ctor(c, &vec!["_".to_string(); c.arity()]),
+                    None => "_".into(),
+                }];
+                out.extend(w);
+                Ok(Some(out))
             }
         }
+    }
+
+    /// [`Self::is_useful`] for a vector whose head is the constructor `c`:
+    /// `sub_v` is the arguments of `c` followed by the rest of the vector.
+    fn is_ctor_useful<'p>(
+        &self,
+        matrix: &[Vec<&'p DPat>],
+        c: &Ctor,
+        sub_v: &[&'p DPat],
+        head_ty: &Type,
+        rest_tys: &[Type],
+        steps: &mut Steps,
+    ) -> Result<Option<Vec<String>>, StepLimit> {
+        let spec = specialize_matrix(matrix, c, steps)?;
+        let mut sub_tys = self.ctor_arg_types(c, head_ty);
+        sub_tys.extend_from_slice(rest_tys);
+        let witness = self.is_useful(&spec, sub_v, &sub_tys, steps)?;
+        Ok(witness.map(|w| {
+            let (head_w, rest_w) = w.split_at(c.arity());
+            let mut out = vec![self.render_ctor(c, head_w)];
+            out.extend_from_slice(rest_w);
+            out
+        }))
     }
 
     fn ctor_arg_types(&self, c: &Ctor, ty: &Type) -> Vec<Type> {
@@ -831,11 +897,54 @@ impl<'a> Checker<'a> {
 
 // ----------------------------------------------------- matrix machinery
 
+/// The budget of one analysis. A step is one pattern or constructor that the
+/// analysis visits or copies, so the steps bound its time.
+struct Steps {
+    left: usize,
+}
+
+/// The analysis stopped because its [`Steps`] ran out.
+struct StepLimit;
+
+impl Steps {
+    fn new() -> Self {
+        Steps {
+            left: MATCH_CHECK_STEPS,
+        }
+    }
+
+    fn take(&mut self, n: usize) -> Result<(), StepLimit> {
+        match self.left.checked_sub(n) {
+            Some(left) => {
+                self.left = left;
+                Ok(())
+            }
+            None => {
+                self.left = 0;
+                Err(StepLimit)
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 enum DPat {
     Wild,
     Ctor(Ctor, Vec<DPat>),
     Or(Vec<DPat>),
+}
+
+impl DPat {
+    /// Does this pattern alone match every value of its type? `false` can
+    /// also mean "only the analysis can tell".
+    fn is_catch_all(&self) -> bool {
+        match self {
+            DPat::Wild => true,
+            DPat::Ctor(Ctor::Struct { .. }, args) => args.iter().all(DPat::is_catch_all),
+            DPat::Ctor(..) => false,
+            DPat::Or(alts) => alts.iter().any(DPat::is_catch_all),
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -881,14 +990,26 @@ enum Universe {
     Infinite,
 }
 
+/// `n` wildcard patterns.
+fn wilds<'p>(n: usize) -> impl Iterator<Item = &'p DPat> {
+    std::iter::repeat_n(&DPat::Wild, n)
+}
+
+/// A row that is `head` followed by `rest`.
+fn prepend<'p>(head: impl IntoIterator<Item = &'p DPat>, rest: &[&'p DPat]) -> Vec<&'p DPat> {
+    let mut row: Vec<&DPat> = head.into_iter().collect();
+    row.extend_from_slice(rest);
+    row
+}
+
 /// Constructors appearing at the head of matrix rows (or-patterns
 /// flattened).
-fn used_ctors(matrix: &[Vec<DPat>]) -> Vec<Ctor> {
+fn used_ctors<'p>(matrix: &[Vec<&'p DPat>]) -> Vec<&'p Ctor> {
     let mut out = Vec::new();
-    fn visit(p: &DPat, out: &mut Vec<Ctor>) {
+    fn visit<'p>(p: &'p DPat, out: &mut Vec<&'p Ctor>) {
         match p {
             DPat::Wild => {}
-            DPat::Ctor(c, _) => out.push(c.clone()),
+            DPat::Ctor(c, _) => out.push(c),
             DPat::Or(alts) => {
                 for a in alts {
                     visit(a, out);
@@ -904,58 +1025,77 @@ fn used_ctors(matrix: &[Vec<DPat>]) -> Vec<Ctor> {
     out
 }
 
-fn specialize_matrix(matrix: &[Vec<DPat>], c: &Ctor) -> Vec<Vec<DPat>> {
+fn specialize_matrix<'p>(
+    matrix: &[Vec<&'p DPat>],
+    c: &Ctor,
+    steps: &mut Steps,
+) -> Result<Vec<Vec<&'p DPat>>, StepLimit> {
     let mut out = Vec::new();
     for row in matrix {
-        specialize_row(row, c, &mut out);
+        specialize_row(row[0], &row[1..], c, &mut out, steps)?;
     }
-    out
+    Ok(out)
 }
 
-fn specialize_row(row: &[DPat], c: &Ctor, out: &mut Vec<Vec<DPat>>) {
-    match &row[0] {
+fn specialize_row<'p>(
+    head: &'p DPat,
+    rest: &[&'p DPat],
+    c: &Ctor,
+    out: &mut Vec<Vec<&'p DPat>>,
+    steps: &mut Steps,
+) -> Result<(), StepLimit> {
+    steps.take(1)?;
+    match head {
         DPat::Wild => {
-            let mut new_row = vec![DPat::Wild; c.arity()];
-            new_row.extend_from_slice(&row[1..]);
-            out.push(new_row);
+            steps.take(c.arity() + rest.len())?;
+            out.push(prepend(wilds(c.arity()), rest));
         }
         DPat::Ctor(c2, args) => {
             if ctor_eq(c2, c) {
-                let mut new_row = args.clone();
-                new_row.extend_from_slice(&row[1..]);
-                out.push(new_row);
+                steps.take(args.len() + rest.len())?;
+                out.push(prepend(args, rest));
             }
         }
         DPat::Or(alts) => {
             for alt in alts {
-                let mut sub = vec![alt.clone()];
-                sub.extend_from_slice(&row[1..]);
-                specialize_row(&sub, c, out);
+                specialize_row(alt, rest, c, out, steps)?;
             }
         }
     }
+    Ok(())
 }
 
-fn default_matrix(matrix: &[Vec<DPat>]) -> Vec<Vec<DPat>> {
+fn default_matrix<'p>(
+    matrix: &[Vec<&'p DPat>],
+    steps: &mut Steps,
+) -> Result<Vec<Vec<&'p DPat>>, StepLimit> {
     let mut out = Vec::new();
     for row in matrix {
-        default_row(row, &mut out);
+        default_row(row[0], &row[1..], &mut out, steps)?;
     }
-    out
+    Ok(out)
 }
 
-fn default_row(row: &[DPat], out: &mut Vec<Vec<DPat>>) {
-    match &row[0] {
-        DPat::Wild => out.push(row[1..].to_vec()),
+fn default_row<'p>(
+    head: &'p DPat,
+    rest: &[&'p DPat],
+    out: &mut Vec<Vec<&'p DPat>>,
+    steps: &mut Steps,
+) -> Result<(), StepLimit> {
+    steps.take(1)?;
+    match head {
+        DPat::Wild => {
+            steps.take(rest.len())?;
+            out.push(rest.to_vec());
+        }
         DPat::Ctor(..) => {}
         DPat::Or(alts) => {
             for alt in alts {
-                let mut sub = vec![alt.clone()];
-                sub.extend_from_slice(&row[1..]);
-                default_row(&sub, out);
+                default_row(alt, rest, out, steps)?;
             }
         }
     }
+    Ok(())
 }
 
 /// `Named(enum)` / `Option` / `Result` → the enum's def id.
