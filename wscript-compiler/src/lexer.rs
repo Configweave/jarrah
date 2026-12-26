@@ -515,6 +515,34 @@ impl<'s> Lexer<'s> {
         }
     }
 
+    fn integer(&mut self, digits: &str, radix: u32, suffix: Option<String>, start: usize) {
+        match u64::from_str_radix(digits, radix) {
+            Ok(n) if i64::try_from(n).is_ok() => {
+                self.push(TokenKind::Int(n as i64, suffix), start);
+            }
+            Ok(n) if suffix.is_none() && n == i64::MIN.unsigned_abs() => {
+                self.push(TokenKind::MinIntMagnitude, start);
+            }
+            _ => {
+                let (message, help) = if radix == 16 {
+                    (
+                        "invalid hex literal",
+                        "hex literals look like `0xFF` and must fit in 64 bits",
+                    )
+                } else {
+                    (
+                        "integer literal too large",
+                        "`int` is a signed 64-bit integer",
+                    )
+                };
+                self.diags.push(
+                    Diagnostic::error("E0006", self.span_from(start), message).with_help(help),
+                );
+                self.push(TokenKind::Int(0, None), start);
+            }
+        }
+    }
+
     fn number(&mut self, start: usize) {
         if self.bytes[self.pos] == b'0' && matches!(self.peek(1), Some(b'x') | Some(b'X')) {
             self.pos += 2;
@@ -531,16 +559,7 @@ impl<'s> Lexer<'s> {
                 .filter(|c| *c != '_')
                 .collect();
             let suffix = self.unit_suffix();
-            match i64::from_str_radix(&digits, 16) {
-                Ok(n) => self.push(TokenKind::Int(n, suffix), start),
-                Err(_) => {
-                    self.diags.push(
-                        Diagnostic::error("E0006", self.span_from(start), "invalid hex literal")
-                            .with_help("hex literals look like `0xFF` and must fit in 64 bits"),
-                    );
-                    self.push(TokenKind::Int(0, None), start);
-                }
-            }
+            self.integer(&digits, 16, suffix, start);
             return;
         }
         while self
@@ -594,20 +613,7 @@ impl<'s> Lexer<'s> {
                 }
             }
         } else {
-            match text.parse::<i64>() {
-                Ok(n) => self.push(TokenKind::Int(n, suffix), start),
-                Err(_) => {
-                    self.diags.push(
-                        Diagnostic::error(
-                            "E0006",
-                            self.span_from(start),
-                            "integer literal too large",
-                        )
-                        .with_help("`int` is a signed 64-bit integer"),
-                    );
-                    self.push(TokenKind::Int(0, None), start);
-                }
-            }
+            self.integer(&text, 10, suffix, start);
         }
     }
 

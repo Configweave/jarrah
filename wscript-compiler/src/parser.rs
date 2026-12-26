@@ -1575,6 +1575,11 @@ impl Parser {
     }
 
     fn unary_expr(&mut self) -> Expr {
+        if self.at(&TokenKind::Minus) && self.nth_kind(1) == &TokenKind::MinIntMagnitude {
+            let start = self.bump().span;
+            let span = start.to(self.bump().span);
+            return self.mk(ExprKind::IntLit(i64::MIN), span);
+        }
         let op = match self.kind() {
             TokenKind::Minus => Some(UnOp::Neg),
             TokenKind::Bang => Some(UnOp::Not),
@@ -1725,6 +1730,10 @@ impl Parser {
     fn primary_expr(&mut self) -> Expr {
         let start = self.span();
         match self.kind().clone() {
+            TokenKind::MinIntMagnitude => {
+                self.reject_int_magnitude();
+                self.mk(ExprKind::Error, start)
+            }
             TokenKind::Int(n, suffix) => {
                 self.bump();
                 match suffix {
@@ -2190,9 +2199,23 @@ impl Parser {
         p
     }
 
+    fn reject_int_magnitude(&mut self) {
+        let span = self.bump().span;
+        self.error_help(
+            "E0006",
+            span,
+            "integer literal too large",
+            "`int` is a signed 64-bit integer",
+        );
+    }
+
     fn pattern_single_inner(&mut self) -> Pattern {
         let start = self.span();
         let kind = match self.kind().clone() {
+            TokenKind::MinIntMagnitude => {
+                self.reject_int_magnitude();
+                PatternKind::Error
+            }
             TokenKind::Underscore => {
                 self.bump();
                 PatternKind::Wildcard
@@ -2223,6 +2246,10 @@ impl Parser {
             TokenKind::Minus => {
                 self.bump();
                 match self.kind().clone() {
+                    TokenKind::MinIntMagnitude => {
+                        self.bump();
+                        PatternKind::IntLit(i64::MIN)
+                    }
                     TokenKind::Int(n, None) => {
                         self.bump();
                         PatternKind::IntLit(-n)

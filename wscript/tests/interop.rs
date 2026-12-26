@@ -104,6 +104,28 @@ fn main() {}";
 }
 
 #[test]
+fn minimum_int_literal_in_expression_and_pattern() {
+    let ctx = Context::new();
+    let unit = ctx
+        .compile(
+            "fn main() -> int {
+                let n = -9223372036854775808
+                match n { -9_223_372_036_854_775_808 => n, _ => 0 }
+            }",
+        )
+        .unwrap();
+    let result: i64 = Vm::new(&ctx).call_unit(&unit, "main", ()).unwrap();
+    assert_eq!(result, i64::MIN);
+    for expr in ["9223372036854775808", "0 - 9223372036854775808"] {
+        let src = format!("fn main() -> int {{ {expr} }}");
+        let Err(Error::Compile(diags)) = ctx.compile(&src) else {
+            panic!("accepted {expr}");
+        };
+        assert!(diags.iter().any(|d| d.code == "E0006"));
+    }
+}
+
+#[test]
 fn host_fns_and_consts() {
     let ctx = Context::new().module(term_module());
     let unit = ctx
