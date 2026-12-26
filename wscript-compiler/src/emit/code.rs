@@ -153,6 +153,12 @@ impl RegAlloc {
         Reg(local as u16)
     }
 
+    /// The local that lives in `reg`: the inverse of [`Self::local`].
+    /// `None` for a capture cell or a temp.
+    pub fn local_at(&self, reg: Reg) -> Option<LocalId> {
+        (reg.0 < self.cap_base).then_some(LocalId::from(reg.0))
+    }
+
     /// The register a closure's capture cell was loaded into by the
     /// prologue.
     pub fn capture(&self, slot: u16) -> Reg {
@@ -419,6 +425,8 @@ mod tests {
     fn locals_and_capture_cells_sit_below_the_temps() {
         let mut r = RegAlloc::new(2, 2);
         assert_eq!(r.local(1), Reg(1));
+        assert_eq!(r.local_at(Reg(1)), Some(1));
+        assert_eq!(r.local_at(r.capture(0)), None);
         assert_eq!(r.capture(0), Reg(2));
         assert_eq!(r.capture(1), Reg(3));
         assert_eq!(r.scratch().reg(), Reg(4), "temps start above the cells");

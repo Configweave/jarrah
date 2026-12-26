@@ -66,6 +66,7 @@ Key invariant: **the type checker knows every host signature before checking a s
 
 - Rust-style tokens: `//` and `/* */` comments, snake_case convention, `::` for module paths.
 - **Expression-oriented**: blocks evaluate to their last expression; `if`/`match` are expressions.
+- **Evaluation order**: operands and arguments are read left to right, each before the next one runs. An assignment evaluates its target place, then the whole right side, and writes last; a compound assignment reads the old value before the right side runs.
 - **Newline-terminated statements; semicolons optional** (permitted, never required). A statement continues across newlines when the line obviously cannot end (trailing binary operator, open delimiter). Keep the rule simple and document it precisely in the grammar.
 - String literals: `"..."` with standard escapes; string interpolation is **deferred to v2** (use `string::format` / a `fmt` builtin in v1). *(Shipped post-v1: `{expr}` interpolation in all string literals; `{}`/`{:spec}` stay literal for `fmt`-template compatibility, `{{`/`}}` escape.)*
 
@@ -305,7 +306,7 @@ Every module is opt-in at embed time (capability-style — nothing ambient) and 
 
 **Shared dynamic `Value` type:** json/toml/xml all parse into one stdlib `Value` enum (`Null`, `Bool`, `Int`, `Float`, `String`, `List`, `Map`) so formats compose (parse JSON, emit TOML). It is the *one* dynamically-typed escape hatch in the language; accessors return `Option`/`Result` (`v.get("key")`, `v.as_int()`).
 
-**Known wart (decided, not open):** XML doesn't fit a JSON-shaped value model. Convention: attributes under an `"@attrs"` map key, text content under `"#text"`, repeated child elements collapse to lists. Document it prominently; do not invent a second value type for XML.
+**Known wart (decided, not open):** XML doesn't fit a JSON-shaped value model. Convention: attributes under an `"@attrs"` map key, text content under `"#text"`, repeated child elements collapse to lists. Document it prominently; do not invent a second value type for XML. `parse` and `to_string` return an `Err` for a document or a name that is not correct XML, and for elements nested deeper than 128 levels.
 
 ---
 
