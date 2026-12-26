@@ -469,7 +469,10 @@ impl Vm {
                         .unwrap_or_default();
                     (name, names)
                 };
-                let opaque = self.defs_of(unit).as_struct(s.def).is_some_and(|sd| sd.opaque);
+                let opaque = self
+                    .defs_of(unit)
+                    .as_struct(s.def)
+                    .is_some_and(|sd| sd.opaque);
                 out.push_str(&name);
                 if opaque {
                     out.push_str(" { <opaque> }");

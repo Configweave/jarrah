@@ -351,7 +351,11 @@ impl Vm {
     /// Index of the unit with this id, for a value that carries one. The
     /// running unit is nearly always the answer, so it is tried first.
     pub(crate) fn unit_index(&self, id: u64) -> Result<usize, RuntimeError> {
-        if self.units.get(self.cur_unit).is_some_and(|u| u.unit.id == id) {
+        if self
+            .units
+            .get(self.cur_unit)
+            .is_some_and(|u| u.unit.id == id)
+        {
             return Ok(self.cur_unit);
         }
         self.unit_ids.get(&id).copied().ok_or_else(|| {
