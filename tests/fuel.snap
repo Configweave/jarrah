@@ -1,6 +1,7 @@
 # Fuel charged by every case in the corpus: dispatched instructions, plus
-# 1 for each value that a structural operation visits and for each byte or
-# element that an operator or a builtin copies (PRD §5.2). The metered
+# 1 for each value that a structural operation visits, for each byte or
+# element that an operator or a builtin copies, and for each element that a
+# list search, `count` or `sum` looks at (PRD §5.2). The metered
 # dispatch loop charges a straight-line block at a time, so a number is not
 # a count of the points where fuel was taken.
 #
@@ -26,7 +27,7 @@ ergo_fmt_spec_err - compile-error
 ergo_fmt_specs 321 ok
 eval_order_assign 1515 ok
 eval_order_operands 1396 ok
-lang_generics 417 ok
+lang_generics 416 ok
 lang_generics_err - compile-error
 lang_generics_err2 - compile-error
 lang_interpolation 526 ok
@@ -75,7 +76,8 @@ m5_toml_xml 344 ok
 multifile_derive_span_err - compile-error
 multifile_shared_names 61 ok
 std_combinators_err - compile-error
-std_list_combinators 498 ok
+std_list_combinators 494 ok
+std_list_search_mutation 512 ok
 std_map_combinators 155 ok
 #
 # Host re-entry: a host function calling back into the VM through a
