@@ -531,11 +531,22 @@ impl Vm {
     /// not each add to the native frame of the dispatch loop.
     #[cold]
     #[inline(never)]
-    pub(crate) fn type_confusion(&self, expected: &str, found: &Value) -> RuntimeError {
-        self.fault(format!(
+    pub(crate) fn type_confusion<T>(
+        &self,
+        expected: &str,
+        found: &Value,
+    ) -> Result<T, RuntimeError> {
+        Err(self.fault(format!(
             "type confusion: expected {expected}, found {}",
             found.kind_name()
-        ))
+        )))
+    }
+
+    /// Like [`Vm::type_confusion`], for an operation on the wrong kind.
+    #[cold]
+    #[inline(never)]
+    fn confused_op<T>(&self, op: &str, found: &Value) -> Result<T, RuntimeError> {
+        Err(self.fault(format!("type confusion: {op} on {}", found.kind_name())))
     }
 
     pub(crate) fn fault(&self, message: impl Into<String>) -> RuntimeError {
@@ -635,7 +646,7 @@ impl Vm {
                 match &reg!($base, $r) {
                     Value::$variant(x) => *x,
                     other => {
-                        return Err(self.type_confusion($what, other));
+                        return self.type_confusion($what, other);
                     }
                 }
             };
@@ -665,7 +676,7 @@ impl Vm {
                 match &reg!($base, $r) {
                     Value::Str(s) => s.clone(),
                     other => {
-                        return Err(self.type_confusion("string", other));
+                        return self.type_confusion("string", other);
                     }
                 }
             };
@@ -746,12 +757,7 @@ impl Vm {
                 }
 
                 Instr::ConcatStr { dst, a, b } => {
-                    let a = string!(base, a);
-                    let b = string!(base, b);
-                    let mut s = String::with_capacity(a.len() + b.len());
-                    s.push_str(&a);
-                    s.push_str(&b);
-                    reg!(base, dst) = Value::Str(Rc::from(s.as_str()));
+                    reg!(base, dst) = concat_str(&string!(base, a), &string!(base, b));
                 }
 
                 Instr::Not { dst, src } => {
@@ -828,28 +834,17 @@ impl Vm {
                                 vm.push_frame(vm.cur_unit, p, ret_slot, None, args)
                             })?;
                         }
+                        // A host function may re-enter the VM through
+                        // HostCtx::call_value (script callbacks). Builtins
+                        // re-enter a nested dispatch loop (map/filter/custom
+                        // impls) and charge for the value graphs they walk.
+                        // So both run with the tank lent to them.
                         CallTarget::Host(h) => {
-                            let host_args: Vec<Value> = (0..nargs as usize)
-                                .map(|i| self.stack[args_at + i].clone())
-                                .collect();
-                            let imp = self.host_fns[h as usize].clone();
-                            // A host function may re-enter the VM through
-                            // HostCtx::call_value (script callbacks), so it
-                            // runs with the tank lent to it.
-                            let result = transfer.transfer_native(self, |vm| {
-                                let mut ctx = VmHostCtx { vm };
-                                imp.call(&mut ctx, host_args)
-                            })?;
-                            match result {
-                                Ok(v) => reg!(base, dst) = v,
-                                Err(e) => return Err(self.host_fault(e)),
-                            }
+                            let r = transfer
+                                .transfer_native(self, |vm| vm.call_host(h, args_at, nargs))?;
+                            reg!(base, dst) = r?;
                         }
                         CallTarget::Builtin(b) => {
-                            // Builtins re-enter a nested dispatch loop
-                            // (map/filter/custom impls) and charge for the
-                            // value graphs they walk, so they too run with
-                            // the tank lent to them.
                             let r = transfer
                                 .transfer_native(self, |vm| vm.call_builtin(b, args_at, nargs))?;
                             reg!(base, dst) = r?;
@@ -928,46 +923,16 @@ impl Vm {
                     base: abase,
                     n,
                 } => {
-                    let fields: Vec<Value> = (0..n as usize)
-                        .map(|i| self.stack[base + abase as usize + i].clone())
-                        .collect();
+                    let fields = self.window(base + abase as usize, n as usize);
                     reg!(base, dst) = Value::new_struct(wscript_core::defs::DefId(def), fields);
                 }
                 Instr::GetField { dst, obj, idx } => {
-                    let v = match &reg!(base, obj) {
-                        Value::Struct(s) => s.fields.borrow().get(idx as usize).cloned(),
-                        Value::Enum(e) => e.fields.borrow().get(idx as usize).cloned(),
-                        other => {
-                            return Err(self.fault(format!(
-                                "type confusion: field access on {}",
-                                other.kind_name()
-                            )));
-                        }
-                    };
-                    match v {
-                        Some(v) => reg!(base, dst) = v,
-                        None => return Err(self.fault("field index out of range")),
-                    }
+                    let v = self.get_field(&reg!(base, obj), idx as usize)?;
+                    reg!(base, dst) = v;
                 }
                 Instr::SetField { obj, idx, src } => {
                     let v = reg!(base, src).clone();
-                    let fields = match &reg!(base, obj) {
-                        Value::Struct(s) => &s.fields,
-                        Value::Enum(e) => &e.fields,
-                        other => {
-                            return Err(self.fault(format!(
-                                "type confusion: field write on {}",
-                                other.kind_name()
-                            )));
-                        }
-                    };
-                    let mut fields = fields.borrow_mut();
-                    if (idx as usize) < fields.len() {
-                        fields[idx as usize] = v;
-                    } else {
-                        drop(fields);
-                        return Err(self.fault("field index out of range"));
-                    }
+                    self.set_field(&reg!(base, obj), idx as usize, v)?;
                 }
                 Instr::NewEnum {
                     dst,
@@ -976,21 +941,14 @@ impl Vm {
                     base: abase,
                     n,
                 } => {
-                    let fields: Vec<Value> = (0..n as usize)
-                        .map(|i| self.stack[base + abase as usize + i].clone())
-                        .collect();
+                    let fields = self.window(base + abase as usize, n as usize);
                     reg!(base, dst) =
                         Value::new_enum(wscript_core::defs::DefId(def), tag as u32, fields);
                 }
                 Instr::GetTag { dst, obj } => {
                     let tag = match &reg!(base, obj) {
                         Value::Enum(e) => e.tag as i64,
-                        other => {
-                            return Err(self.fault(format!(
-                                "type confusion: tag read on {}",
-                                other.kind_name()
-                            )));
-                        }
+                        other => return self.confused_op("tag read", other),
                     };
                     reg!(base, dst) = Value::Int(tag);
                 }
@@ -1000,9 +958,7 @@ impl Vm {
                     base: abase,
                     n,
                 } => {
-                    let items: Vec<Value> = (0..n as usize)
-                        .map(|i| self.stack[base + abase as usize + i].clone())
-                        .collect();
+                    let items = self.window(base + abase as usize, n as usize);
                     reg!(base, dst) = Value::new_list(items);
                 }
                 Instr::NewMap {
@@ -1010,110 +966,26 @@ impl Vm {
                     base: abase,
                     n,
                 } => {
-                    let mut map = std::collections::BTreeMap::new();
-                    for i in 0..n as usize {
-                        let k = self.stack[base + abase as usize + i * 2].clone();
-                        let v = self.stack[base + abase as usize + i * 2 + 1].clone();
-                        let Some(key) = Key::from_value(&k) else {
-                            return Err(
-                                self.fault(format!("invalid map key of type {}", k.kind_name()))
-                            );
-                        };
-                        map.insert(key, v);
-                    }
-                    reg!(base, dst) = Value::new_map(map);
+                    let map = self.new_map(base + abase as usize, n as usize)?;
+                    reg!(base, dst) = map;
                 }
                 Instr::ListIndexGet { dst, list, idx } => {
                     let i = int!(base, idx);
-                    let v = match &reg!(base, list) {
-                        Value::List(items) => {
-                            let items = items.borrow();
-                            if i < 0 || i as usize >= items.len() {
-                                let len = items.len();
-                                drop(items);
-                                return Err(
-                                    self.fault(format!("list index {i} out of bounds (len {len})"))
-                                );
-                            }
-                            items[i as usize].clone()
-                        }
-                        other => {
-                            return Err(self.fault(format!(
-                                "type confusion: list index on {}",
-                                other.kind_name()
-                            )));
-                        }
-                    };
+                    let v = self.list_index_get(&reg!(base, list), i)?;
                     reg!(base, dst) = v;
                 }
                 Instr::ListIndexSet { list, idx, src } => {
                     let i = int!(base, idx);
                     let v = reg!(base, src).clone();
-                    match &reg!(base, list) {
-                        Value::List(items) => {
-                            let mut items = items.borrow_mut();
-                            if i < 0 || i as usize >= items.len() {
-                                let len = items.len();
-                                drop(items);
-                                return Err(
-                                    self.fault(format!("list index {i} out of bounds (len {len})"))
-                                );
-                            }
-                            items[i as usize] = v;
-                        }
-                        other => {
-                            return Err(self.fault(format!(
-                                "type confusion: list index on {}",
-                                other.kind_name()
-                            )));
-                        }
-                    }
+                    self.list_index_set(&reg!(base, list), i, v)?;
                 }
                 Instr::MapIndexGet { dst, map, key } => {
-                    let k = reg!(base, key).clone();
-                    let Some(key) = Key::from_value(&k) else {
-                        return Err(
-                            self.fault(format!("invalid map key of type {}", k.kind_name()))
-                        );
-                    };
-                    let v = match &reg!(base, map) {
-                        Value::Map(entries) => entries.borrow().get(&key).cloned(),
-                        other => {
-                            return Err(self.fault(format!(
-                                "type confusion: map index on {}",
-                                other.kind_name()
-                            )));
-                        }
-                    };
-                    match v {
-                        Some(v) => reg!(base, dst) = v,
-                        None => {
-                            let ks = k.display(&self.units[self.cur_unit].unit.defs);
-                            return Err(self.fault(format!(
-                                "missing map key: {ks} (use .get() for an Option)"
-                            )));
-                        }
-                    }
+                    let v = self.map_index_get(&reg!(base, map), &reg!(base, key))?;
+                    reg!(base, dst) = v;
                 }
                 Instr::MapIndexSet { map, key, src } => {
-                    let k = reg!(base, key).clone();
                     let v = reg!(base, src).clone();
-                    let Some(key) = Key::from_value(&k) else {
-                        return Err(
-                            self.fault(format!("invalid map key of type {}", k.kind_name()))
-                        );
-                    };
-                    match &reg!(base, map) {
-                        Value::Map(entries) => {
-                            entries.borrow_mut().insert(key, v);
-                        }
-                        other => {
-                            return Err(self.fault(format!(
-                                "type confusion: map index on {}",
-                                other.kind_name()
-                            )));
-                        }
-                    }
+                    self.map_index_set(&reg!(base, map), &reg!(base, key), v)?;
                 }
 
                 Instr::NewCell { dst, src } => {
@@ -1123,12 +995,7 @@ impl Vm {
                 Instr::CellGet { dst, cell } => {
                     let v = match &reg!(base, cell) {
                         Value::Cell(c) => c.borrow().clone(),
-                        other => {
-                            return Err(self.fault(format!(
-                                "type confusion: cell read on {}",
-                                other.kind_name()
-                            )));
-                        }
+                        other => return self.confused_op("cell read", other),
                     };
                     reg!(base, dst) = v;
                 }
@@ -1136,48 +1003,12 @@ impl Vm {
                     let v = reg!(base, src).clone();
                     match &reg!(base, cell) {
                         Value::Cell(c) => *c.borrow_mut() = v,
-                        other => {
-                            return Err(self.fault(format!(
-                                "type confusion: cell write on {}",
-                                other.kind_name()
-                            )));
-                        }
+                        other => return self.confused_op("cell write", other),
                     }
                 }
                 Instr::MakeClosure { dst, proto } => {
-                    let cap_srcs = self.units[self.cur_unit].unit.protos[proto as usize]
-                        .captures
-                        .clone();
-                    let mut captures = Vec::with_capacity(cap_srcs.len());
-                    for src in cap_srcs {
-                        match src {
-                            wscript_core::bytecode::CaptureSrc::Reg(r) => match &reg!(base, r) {
-                                Value::Cell(c) => captures.push(c.clone()),
-                                other => {
-                                    return Err(self.fault(format!(
-                                        "type confusion: capture of non-cell {}",
-                                        other.kind_name()
-                                    )));
-                                }
-                            },
-                            wscript_core::bytecode::CaptureSrc::Capture(i) => {
-                                let frame = self.frames.last().unwrap();
-                                match &frame.closure {
-                                    Some(c) => captures.push(c.captures[i as usize].clone()),
-                                    None => {
-                                        return Err(
-                                            self.fault("type confusion: capture outside closure")
-                                        );
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    reg!(base, dst) = Value::Closure(Rc::new(Closure {
-                        unit: self.units[self.cur_unit].unit.id,
-                        proto,
-                        captures,
-                    }));
+                    let closure = self.make_closure(base, proto)?;
+                    reg!(base, dst) = closure;
                 }
                 Instr::LoadCapture { dst, slot } => {
                     let frame = self.frames.last().unwrap();
@@ -1212,6 +1043,142 @@ impl Vm {
         }
     }
 
+    // ----------------------------------------------- instruction bodies
+    //
+    // The larger arms of the dispatch loop. Without optimization each local
+    // and each temporary of an arm has its own place in the native frame of
+    // `execute_impl`, and a nested loop holds that frame for each level. As
+    // methods they use native stack only while they run.
+
+    fn call_host(&mut self, h: u32, args_at: usize, nargs: u16) -> Result<Value, RuntimeError> {
+        let args = self.window(args_at, nargs as usize);
+        let imp = self.host_fns[h as usize].clone();
+        let mut ctx = VmHostCtx { vm: self };
+        match imp.call(&mut ctx, args) {
+            Ok(v) => Ok(v),
+            Err(e) => Err(self.host_fault(e)),
+        }
+    }
+
+    /// Copy `n` values from the register stack, from absolute index `at`.
+    fn window(&self, at: usize, n: usize) -> Vec<Value> {
+        self.stack[at..at + n].to_vec()
+    }
+
+    fn new_map(&self, at: usize, n: usize) -> Result<Value, RuntimeError> {
+        let mut map = std::collections::BTreeMap::new();
+        for i in 0..n {
+            let key = self.as_key(&self.stack[at + i * 2])?;
+            map.insert(key, self.stack[at + i * 2 + 1].clone());
+        }
+        Ok(Value::new_map(map))
+    }
+
+    fn get_field(&self, obj: &Value, idx: usize) -> Result<Value, RuntimeError> {
+        let v = match obj {
+            Value::Struct(s) => s.fields.borrow().get(idx).cloned(),
+            Value::Enum(e) => e.fields.borrow().get(idx).cloned(),
+            other => return self.confused_op("field access", other),
+        };
+        v.ok_or_else(|| self.fault("field index out of range"))
+    }
+
+    fn set_field(&self, obj: &Value, idx: usize, v: Value) -> Result<(), RuntimeError> {
+        let fields = match obj {
+            Value::Struct(s) => &s.fields,
+            Value::Enum(e) => &e.fields,
+            other => return self.confused_op("field write", other),
+        };
+        match fields.borrow_mut().get_mut(idx) {
+            Some(slot) => {
+                *slot = v;
+                Ok(())
+            }
+            None => Err(self.fault("field index out of range")),
+        }
+    }
+
+    fn list_index_get(&self, list: &Value, i: i64) -> Result<Value, RuntimeError> {
+        let Value::List(items) = list else {
+            return self.confused_op("list index", list);
+        };
+        let items = items.borrow();
+        match usize::try_from(i).ok().and_then(|i| items.get(i)) {
+            Some(v) => Ok(v.clone()),
+            None => Err(self.fault(format!(
+                "list index {i} out of bounds (len {})",
+                items.len()
+            ))),
+        }
+    }
+
+    fn list_index_set(&self, list: &Value, i: i64, v: Value) -> Result<(), RuntimeError> {
+        let Value::List(items) = list else {
+            return self.confused_op("list index", list);
+        };
+        let mut items = items.borrow_mut();
+        let len = items.len();
+        match usize::try_from(i).ok().and_then(|i| items.get_mut(i)) {
+            Some(slot) => {
+                *slot = v;
+                Ok(())
+            }
+            None => Err(self.fault(format!("list index {i} out of bounds (len {len})"))),
+        }
+    }
+
+    fn map_index_get(&self, map: &Value, k: &Value) -> Result<Value, RuntimeError> {
+        let key = self.as_key(k)?;
+        let v = match map {
+            Value::Map(entries) => entries.borrow().get(&key).cloned(),
+            other => return self.confused_op("map index", other),
+        };
+        v.ok_or_else(|| {
+            let ks = k.display(&self.units[self.cur_unit].unit.defs);
+            self.fault(format!("missing map key: {ks} (use .get() for an Option)"))
+        })
+    }
+
+    fn map_index_set(&self, map: &Value, k: &Value, v: Value) -> Result<(), RuntimeError> {
+        let key = self.as_key(k)?;
+        match map {
+            Value::Map(entries) => {
+                entries.borrow_mut().insert(key, v);
+                Ok(())
+            }
+            other => self.confused_op("map index", other),
+        }
+    }
+
+    fn make_closure(&self, base: usize, proto: u32) -> Result<Value, RuntimeError> {
+        use wscript_core::bytecode::CaptureSrc;
+        let unit = &self.units[self.cur_unit].unit;
+        let cap_srcs = &unit.protos[proto as usize].captures;
+        let mut captures = Vec::with_capacity(cap_srcs.len());
+        for src in cap_srcs {
+            match *src {
+                CaptureSrc::Reg(r) => match &self.stack[base + r as usize] {
+                    Value::Cell(c) => captures.push(c.clone()),
+                    other => {
+                        return Err(self.fault(format!(
+                            "type confusion: capture of non-cell {}",
+                            other.kind_name()
+                        )));
+                    }
+                },
+                CaptureSrc::Capture(i) => match &self.frames.last().unwrap().closure {
+                    Some(c) => captures.push(c.captures[i as usize].clone()),
+                    None => return Err(self.fault("type confusion: capture outside closure")),
+                },
+            }
+        }
+        Ok(Value::Closure(Rc::new(Closure {
+            unit: unit.id,
+            proto,
+            captures,
+        })))
+    }
+
     fn host_fault(&self, e: HostError) -> RuntimeError {
         // A fault raised inside a script callback (HostCtx::call_value)
         // that the host function propagated: re-raise it with the
@@ -1238,6 +1205,13 @@ impl Vm {
         );
         f
     }
+}
+
+fn concat_str(a: &str, b: &str) -> Value {
+    let mut s = String::with_capacity(a.len() + b.len());
+    s.push_str(a);
+    s.push_str(b);
+    Value::Str(Rc::from(s.as_str()))
 }
 
 // ------------------------------------------------------- control transfer

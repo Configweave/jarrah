@@ -589,14 +589,14 @@ impl Vm {
     fn str_arg(&self, v: &Value) -> Result<Rc<str>, RuntimeError> {
         match v {
             Value::Str(s) => Ok(s.clone()),
-            other => Err(self.type_confusion("string", other)),
+            other => self.type_confusion("string", other),
         }
     }
 
     fn list_arg<'v>(&self, v: &'v Value) -> Result<&'v RefCell<Vec<Value>>, RuntimeError> {
         match v {
             Value::List(l) => Ok(l),
-            other => Err(self.type_confusion("List", other)),
+            other => self.type_confusion("List", other),
         }
     }
 
@@ -607,7 +607,7 @@ impl Vm {
     fn map_snapshot(&self, v: &Value) -> Result<BTreeMap<Key, Value>, RuntimeError> {
         match v {
             Value::Map(m) => Ok(m.borrow().clone()),
-            other => Err(self.type_confusion("Map", other)),
+            other => self.type_confusion("Map", other),
         }
     }
 
@@ -893,7 +893,7 @@ impl Vm {
                     Err(payload)
                 })
             }
-            other => Err(self.type_confusion("enum", other)),
+            other => self.type_confusion("enum", other),
         }
     }
 
@@ -920,7 +920,7 @@ impl Vm {
         }
     }
 
-    fn as_key(&self, v: &Value) -> Result<Key, RuntimeError> {
+    pub(crate) fn as_key(&self, v: &Value) -> Result<Key, RuntimeError> {
         Key::from_value(v)
             .ok_or_else(|| self.fault(format!("invalid map key of type {}", v.kind_name())))
     }
