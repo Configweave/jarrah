@@ -1961,26 +1961,40 @@ impl<'e, 'a> FnEmitter<'e, 'a> {
                 c.push(Instr::LoadInt { dst: one.0, v: 1 });
 
                 let frame = c.enter_loop();
+                let inclusive = matches!(kind, ForKind::RangeInclusive);
                 let test = c.code.label_here();
                 c.with_scratch(|c, cond| {
                     let (dst, a, b) = (cond.0, cursor.0, limit.0);
-                    if matches!(kind, ForKind::RangeInclusive) {
+                    if inclusive {
                         c.push(Instr::LeI { dst, a, b });
                     } else {
                         c.push(Instr::LtI { dst, a, b });
                     }
                     c.code.jump_if_false(cond, frame.brk);
                 });
+                // Inclusive loops check for an empty range once. After a
+                // guarded increment the new cursor is already in range.
+                let repeat = if inclusive { c.code.label_here() } else { test };
                 c.bind_loop_var(var_reg, var_captured, cursor);
                 c.emit_block(body, None);
-                // `continue` skips to the step, not to the test.
+                // Even on `continue`, stop before incrementing i64::MAX.
                 c.code.bind(frame.cont);
+                if inclusive {
+                    c.with_scratch(|c, cond| {
+                        c.push(Instr::LtI {
+                            dst: cond.0,
+                            a: cursor.0,
+                            b: limit.0,
+                        });
+                        c.code.jump_if_false(cond, frame.brk);
+                    });
+                }
                 c.push(Instr::AddI {
                     dst: cursor.0,
                     a: cursor.0,
                     b: one.0,
                 });
-                c.code.jump(test);
+                c.code.jump(repeat);
                 c.exit_loop();
             }
             ForKind::List | ForKind::MapKeys | ForKind::StrChars => {
