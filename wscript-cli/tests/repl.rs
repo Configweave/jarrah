@@ -29,17 +29,20 @@ fn repl(lines: &str) -> (String, String) {
 /// functions after it.
 #[test]
 fn a_function_field_works_after_a_new_declaration() {
-    let (out, err) = repl("struct H { f: fn(int) -> int }\n\
+    let (out, err) = repl(
+        "struct H { f: fn(int) -> int }\n\
          let h = H { f: |x: int| x + 1 }\n\
          fn other(x: int) -> int { x * 1000 }\n\
-         (h.f)(5)\n");
+         (h.f)(5)\n",
+    );
     assert_eq!(err, "", "{out}");
     assert!(out.lines().any(|l| l.ends_with("6")), "{out}");
 }
 
 #[test]
 fn a_dyn_field_works_after_a_new_declaration() {
-    let (out, err) = repl("trait Speak { fn speak(self) -> string }\n\
+    let (out, err) = repl(
+        "trait Speak { fn speak(self) -> string }\n\
          struct Dog { name: string }\n\
          impl Speak for Dog { fn speak(self) -> string { self.name } }\n\
          struct Zoo { d: dyn Speak }\n\
@@ -47,7 +50,8 @@ fn a_dyn_field_works_after_a_new_declaration() {
          struct Cat { name: string }\n\
          impl Speak for Cat { fn speak(self) -> string { \"cat\" } }\n\
          fn first(x: int) -> int { x }\n\
-         z.d.speak()\n");
+         z.d.speak()\n",
+    );
     assert_eq!(err, "", "{out}");
     assert!(out.lines().any(|l| l.ends_with("rex")), "{out}");
 }

@@ -61,6 +61,8 @@ Names are documentation, not type structure: `fn(int) -> int` is one type howeve
 
 Nothing is ambient (capability-style): a script can only touch what you registered. Compile once, share the `Context` and `CompiledUnit` across threads, and spin one `Vm` per thread. See [interop types](../references/concept_interop_types.md) for exposing data, and the **Embed wscript in a Rust application** process for the full runbook.
 
+A unit runs on a `Vm` built from the `Context` that compiled it, or from a `Context` with the same registrations in the same order. On any other `Vm` the call is an error and no script code runs. Function values can go from one unit to another on the same `Vm`: each one runs in the unit that made it. A `Vm` that has not loaded that unit reports a fault. In a stack trace, the frames of a unit other than the one the host called have no source location.
+
 ## Embedding a project
 
 Everything above is the single-source path, and it stays the right one when the host owns the whole script: `Context` + `compile` + `Vm::new` is smaller and is not going anywhere. Reach for a `Session` when the script is a \*project\* — an entry file that `use`s other script files, resolved against source roots. A `Context` answers "what has the host registered?"; a session answers the larger question "how is this project compiled?", because it holds the registrations **and** the import resolver, wired once and kept together so the two cannot be paired wrongly.

@@ -862,15 +862,16 @@ fn call_int(vm: &mut Vm, unit: &wscript::CompiledUnit, name: &str, args: Vec<Val
 fn a_unit_does_not_run_on_a_vm_of_another_context() {
     let a = ctx_with("a", "safe", 1);
     let b = ctx_with("b", "secret", 1000);
-    let unit = a
-        .compile("use a\nfn main() -> int { a::safe(7) }")
-        .unwrap();
+    let unit = a.compile("use a\nfn main() -> int { a::safe(7) }").unwrap();
 
     for other in [&b, &Context::new()] {
         let mut vm = Vm::new(other);
         let err = vm.call_unit::<_, i64>(&unit, "main", ()).unwrap_err();
         assert!(matches!(err, Error::Runtime(_)), "{err}");
-        assert!(err.to_string().contains("other host registrations"), "{err}");
+        assert!(
+            err.to_string().contains("other host registrations"),
+            "{err}"
+        );
 
         let handle = unit.fn_handle::<(), i64>("main").unwrap();
         assert!(handle.call(&mut vm, ()).is_err());
@@ -902,7 +903,8 @@ const MAKER: &str = "\
     fn inc() -> fn(int) -> int { |x: int| x + 1 }\n\
     fn adder(n: int) -> fn(int) -> int { |x: int| { let s = \"four\"\n times(x + n, 1) + s.len() - 4 } }\n\
     fn div() -> fn(int) -> int { |x: int| 1 / x }\n\
-    fn by(n: int) -> dyn Scale { By { n: n } }\n\
+    fn as_scale(s: dyn Scale) -> dyn Scale { s }\n\
+    fn by(n: int) -> dyn Scale { as_scale(By { n: n }) }\n\
     fn wrap(f: fn(int) -> int) -> fn(int) -> int { |x: int| f(x) * 10 }\n\
     fn main() {}";
 

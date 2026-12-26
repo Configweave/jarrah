@@ -463,13 +463,7 @@ impl Vm {
         args: Vec<Value>,
     ) -> Result<Value, RuntimeError> {
         let entry_depth = self.frames.len();
-        self.push_frame(
-            self.cur_unit,
-            proto,
-            usize::MAX,
-            None,
-            Args::Values(&args),
-        )?;
+        self.push_frame(self.cur_unit, proto, usize::MAX, None, Args::Values(&args))?;
         self.execute(entry_depth)
     }
 
