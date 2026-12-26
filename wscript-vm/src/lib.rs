@@ -327,11 +327,16 @@ impl Vm {
     /// strings, the width and the float precision of a `fmt` placeholder,
     /// the string methods that return a new string or list, the
     /// list and map methods that return a new collection, and the ones that
-    /// first copy the receiver (`contains`, `index_of`, `sum`, `min`, `max`
-    /// and each method that takes a function). `sort` costs `n * log2(n)`
+    /// first copy the receiver (`min`, `max` and each method that takes a
+    /// function, but for the searches). `sort` costs `n * log2(n)`
     /// on primitive elements, and `n` plus the comparisons on others.
+    ///
+    /// The searches of a list (`contains`, `index_of`, `any`, `all`, `find`,
+    /// `position`), `count` and `sum` copy nothing. They cost 1 fuel for
+    /// each element that they look at, and a search stops at the first
+    /// element that decides.
     /// Not charged: bytes and elements that are only read or moved in place
-    /// (`==` on strings, `len`, `find`, `reverse`, `insert`, `remove`).
+    /// (`==` on strings, `len`, `find` on a string, `reverse`, `insert`, `remove`).
     pub fn set_fuel(&mut self, fuel: Option<u64>) {
         self.fuel = fuel;
     }

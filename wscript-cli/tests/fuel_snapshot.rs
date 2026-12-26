@@ -272,8 +272,9 @@ fn host_context() -> Context {
 
 const PREAMBLE: &str = "\
 # Fuel charged by every case in the corpus: dispatched instructions, plus
-# 1 for each value that a structural operation visits and for each byte or
-# element that an operator or a builtin copies (PRD §5.2). The metered
+# 1 for each value that a structural operation visits, for each byte or
+# element that an operator or a builtin copies, and for each element that a
+# list search, `count` or `sum` looks at (PRD §5.2). The metered
 # dispatch loop charges a straight-line block at a time, so a number is not
 # a count of the points where fuel was taken.
 #
