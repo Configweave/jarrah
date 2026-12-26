@@ -18,10 +18,10 @@
 //!
 //! [`VmConfig::memory_limit`]: crate::VmConfig::memory_limit
 
-use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 
+use wscript_core::contents::Contents;
 use wscript_core::value::{Key, Value, WeakValue};
 
 use crate::{RuntimeError, Vm};
@@ -41,7 +41,7 @@ enum Handle {
     /// they are in one allocation with the reference counts.
     Str(Weak<str>),
     Weak(WeakValue),
-    Cell(Weak<RefCell<Value>>),
+    Cell(Weak<Contents<Value>>),
 }
 
 impl Handle {

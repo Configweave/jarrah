@@ -5,7 +5,7 @@ _Go-flavored interfaces with Rust syntax; static dispatch when the type is known
 Traits are Go-flavored interfaces with Rust syntax. Dispatch is **static** when the
 concrete type is known; `dyn Trait` selects **dynamic** (vtable) dispatch, with
 implicit coercion at typed boundaries. There are no default method bodies and no
-trait inheritance in v1.
+trait inheritance in v1. Each trait method must appear exactly once in its impl.
 
 
 ```rust

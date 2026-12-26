@@ -18,6 +18,8 @@ pub struct Ident {
 #[derive(Debug)]
 pub struct SourceFile {
     pub items: Vec<Item>,
+    /// Literal fmt spellings that differ from ordinary string values, by offset.
+    pub(crate) templates: std::collections::HashMap<u32, String>,
 }
 
 #[derive(Debug)]

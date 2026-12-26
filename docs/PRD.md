@@ -133,14 +133,14 @@ impl Damageable for Point {
   - enum destructuring (all three variant kinds), struct destructuring
   - or-patterns (`A | B`), guards (`pat if cond`)
 - `if let pat = expr { ... } else { ... }` and `let pat = expr else { ... }` (else block must diverge).
-- **Deferred past v1:** range patterns, `@` bindings. Nested patterns should work, but exhaustiveness analysis is only *guaranteed* to one level of nesting in v1 — deeper nesting may conservatively require `_`. Flag this in diagnostics rather than silently miscounting. This is a known risk area; budget time for it.
+- **Deferred past v1:** range patterns, `@` bindings. Nested patterns should work, but exhaustiveness analysis is only *guaranteed* to one level of nesting in v1 — deeper nesting may conservatively require `_`. A match whose analysis reaches the compiler's step limit also requires a catch-all arm (`E0281`). Flag this in diagnostics rather than silently miscounting. This is a known risk area; budget time for it.
 
 ### 3.5 Error handling
 
 - `Option[T]` and `Result[T, E]` are stdlib enums (always available, no import).
 - `?` operator on both, with the same semantics as Rust (early-return the `None`/`Err`).
 - Host function errors map to script-level `Result` (§6.3) so `?` composes across the host boundary.
-- No exceptions. VM-level faults (e.g., index out of bounds, RefCell-style aliasing at the host boundary) surface as `Result` errors or, for true bugs, a trappable VM fault the *host* receives as `Err` — script code never catches panics. A fault carries the message, the faulting span, and a full script-level stack trace (one frame per call, innermost first, each with a source span); the CLI renders each frame as `file:line:col`.
+- No exceptions. VM-level faults (e.g., index out of bounds, RefCell-style aliasing at the host boundary) surface as `Result` errors or, for true bugs, a trappable VM fault the *host* receives as `Err` — script code never catches panics. A fault carries the message, the faulting span, and a full script-level stack trace (one frame per call, innermost first, each with a source span); the CLI renders visible frames as `file:line:col`.
 
 ### 3.6 Generics: the deliberate cut
 
@@ -197,6 +197,7 @@ remain future stages; the rest of this section records the v1 stance.)*
 - **Pure reference counting. Cycles leak. This is accepted and documented.**
 - `weak[T]` in the language (create via `weak(x)`, read via `.upgrade() -> Option[T]`) for back-references in cyclic structures.
 - No cycle collector in v1 or planned. A debug-mode leak/cycle detector is a *possible* future CLI tool, not a runtime feature.
+- Releasing a value does not recurse once per nesting level: past a fixed depth the VM uses a work list, so a deeply nested value cannot overflow the native stack when it is dropped.
 
 ### 4.3 Threading
 
@@ -268,6 +269,7 @@ m.ty::<Pane>()
 
 - `FromValue` / `IntoValue` traits, implemented for primitives, `String`, `Vec`, `HashMap`, `Option`, `Result`, tuples (for multi-arg calls), and derived types.
 - Script `Result`/`Option` ↔ Rust `Result`/`Option` map structurally, so `?` composes across the boundary in both directions.
+- Nesting is limited in both directions (`MAX_CONVERSION_DEPTH`, and less below many nested calls): a cyclic or very deep value gives a `HostError`, never a native stack overflow.
 
 ### 6.4 Calling script from Rust
 
@@ -322,8 +324,9 @@ Binary name `wscript`:
 - `wscript fmt` — **stretch goal**, only if trivial; do not block v1 on a formatter.
 
 Pretty diagnostics with source spans, colors when TTY. Runtime faults
-render the message, a source snippet at the fault site, and a full script
-stack trace with per-frame `file:line:col`.
+render the message, a source snippet when available, and a script stack
+trace with per-frame `file:line:col`. For more than 21 frames the CLI
+shows the first and last ten and reports how many frames it omitted.
 
 ## 9. LSP
 
@@ -331,7 +334,7 @@ stack trace with per-frame `file:line:col`.
 - **v1 features, in priority order:**
   1. Diagnostics (straight reuse of compiler errors; requires the error-recovering parser from §5.1)
   2. Hover (inferred types, signatures, doc strings on host decls if present)
-  3. Go-to-definition (script-local symbols; host symbols jump to `.wscripti` entry)
+  3. Go-to-definition (script symbols jump to their declaration in the current or imported file, host symbols jump to the `.wscripti` entry)
   4. Completions (keywords, in-scope symbols, module members, struct fields, enum variants after `::`, methods after `.`)
 - **Deferred:** rename, find-references, semantic tokens, formatting, code actions.
 
@@ -340,6 +343,7 @@ stack trace with per-frame `file:line:col`.
 The point of wscript is scripting against host-registered APIs the LSP has never seen. Fix:
 
 - `Context::write_interface(path)` dumps every registered module/function/type/const signature to a `.wscripti` interface file — a *textual, human-readable* subset of wscript syntax (declarations only, no bodies), versioned and diff-friendly. Think `.d.ts`.
+- Within one `.wscripti` file, structs and enums may refer to each other in any declaration order.
 - A small project manifest (`wscript.toml`) in the workspace root lists `.wscripti` files (and later, settings). The LSP and `wscript check` both honor it.
 - `wscript-std` ships generated `.wscripti` files for its modules so the LSP works out of the box for CLI scripts.
 - The `.wscripti` grammar is a strict subset of the language grammar — parse it with the same parser.
