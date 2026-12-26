@@ -207,7 +207,9 @@ pub static CODES: &[RegisteredCode] = &[
         "the nesting backstop needs thousands of generated tokens to trip; as a \
          fixture that is 10 KB of punctuation. Covered by \
          `diags.rs::pathological_nesting_errors_instead_of_overflowing`, which \
-         generates both the parser's and the checker's depth limits.",
+         generates the parser's and the checker's depth limits, and by \
+         `diags.rs::nested_interpolation_errors_instead_of_overflowing` for \
+         the lexer's.",
     ),
     // ----------------------------------------------------- resolution
     covered(
