@@ -864,7 +864,11 @@ fn a_unit_does_not_run_on_a_vm_of_another_context() {
     let b = ctx_with("b", "secret", 1000);
     let unit = a.compile("use a\nfn main() -> int { a::safe(7) }").unwrap();
 
-    for other in [&b, &Context::new()] {
+    let mut m = Module::new("a");
+    m.fn_("safe", |x: i64| x);
+    let later = ctx_with("b", "secret", 1000).module(m);
+
+    for other in [&b, &Context::new(), &later] {
         let mut vm = Vm::new(other);
         let err = vm.call_unit::<_, i64>(&unit, "main", ()).unwrap_err();
         assert!(matches!(err, Error::Runtime(_)), "{err}");
@@ -890,6 +894,68 @@ fn a_unit_runs_on_a_context_with_the_same_registrations() {
         .unwrap();
     let mut vm = Vm::new(&ctx_with("a", "safe", 1));
     assert_eq!(call_int(&mut vm, &unit, "main", vec![]), 7);
+}
+
+/// Adding modules to a context keeps the units it compiled before.
+#[test]
+fn a_unit_runs_after_its_context_got_more_modules() {
+    let ctx = ctx_with("a", "safe", 1);
+    let unit = ctx
+        .compile("use a\nfn main() -> int { a::safe(7) }")
+        .unwrap();
+    let mut b = Module::new("b");
+    b.ty::<Pane>();
+    b.fn_("secret", |x: i64| x * 1000);
+    let mut vm = Vm::new(&ctx.module(b));
+    assert_eq!(call_int(&mut vm, &unit, "main", vec![]), 7);
+}
+
+/// The concrete type of a `dyn` value can be one that the unit showing it
+/// does not have: `Dog` has no entry in the tables of `shower`.
+#[test]
+fn a_dyn_value_is_shown_with_the_tables_of_its_own_unit() {
+    let ctx = Context::new();
+    let shower = ctx
+        .compile(
+            "trait Speak { fn speak(self) -> string }\n\
+             fn show() -> fn(dyn Speak) -> string { |d: dyn Speak| str(d) + \"|\" + str([d]) }\n\
+             fn main() {}",
+        )
+        .unwrap();
+    for (display, expected) in [
+        (
+            "",
+            "Dog { tag: Tag::Name(\"rex\") }|[Dog { tag: Tag::Name(\"rex\") }]!",
+        ),
+        (
+            "impl Display for Dog { fn fmt(self) -> string { name(self) } }",
+            "dog|[dog]!",
+        ),
+    ] {
+        let maker = ctx
+            .compile(&format!(
+                "trait Speak {{ fn speak(self) -> string }}\n\
+                 enum Other {{ A }}\n\
+                 enum Tag {{ Name(string) }}\n\
+                 struct Dog {{ tag: Tag }}\n\
+                 impl Speak for Dog {{ fn speak(self) -> string {{ \"woof\" }} }}\n\
+                 {display}\n\
+                 fn name(d: Dog) -> string {{ \"dog\" }}\n\
+                 fn end() -> string {{ \"!\" }}\n\
+                 fn run(f: fn(dyn Speak) -> string) -> string {{\n\
+                     let s = f(Dog {{ tag: Tag::Name(\"rex\") }})\n s + end()\n\
+                 }}\n\
+                 fn main() {{}}"
+            ))
+            .unwrap();
+        let mut vm = Vm::new(&ctx);
+        let show = vm.call_values(&shower, "show", vec![]).unwrap();
+        let shown = vm.call_values(&maker, "run", vec![show]).unwrap();
+        assert!(
+            matches!(&shown, Value::Str(s) if &**s == expected),
+            "{shown:?}"
+        );
+    }
 }
 
 /// Function numbers and constants of the two units differ on purpose: a

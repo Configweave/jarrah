@@ -61,7 +61,7 @@ pub fn emit_files(files: &[&SourceFile], res: &CheckResult) -> (CompiledUnit, Ve
     let unit = CompiledUnit {
         id: NEXT_UNIT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
         // Filled by the compile pipeline (which knows the registry).
-        registry: 0,
+        registry: Default::default(),
         protos: em
             .protos
             .into_iter()

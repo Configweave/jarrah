@@ -554,8 +554,8 @@ pub struct CompiledUnit {
     /// [`Registry::fingerprint`](crate::registry::Registry::fingerprint) of
     /// the registry this was compiled against. Host functions and host types
     /// are numbered by that registry, so a VM refuses a unit whose
-    /// fingerprint is not its own.
-    pub registry: u64,
+    /// fingerprint its own does not extend.
+    pub registry: crate::registry::Fingerprint,
     pub protos: Vec<FnProto>,
     pub consts: Vec<Const>,
     /// Builtins + host defs + script defs (script defs appended at the end).

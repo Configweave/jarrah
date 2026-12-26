@@ -9,7 +9,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 
 use crate::bytecode::Const;
-use crate::defs::{DefId, DefTable};
+use crate::defs::{DefId, DefTable, FIRST_FREE_DEF};
 use crate::host::HostCallable;
 use crate::types::{FnSig, Type};
 
@@ -128,6 +128,31 @@ impl HostRef<'_> {
     }
 }
 
+/// Identifies what a compiled unit relies on: which host function has which
+/// index and signature, and which host type has which id.
+///
+/// It is computed from the registrations, not handed out per registry, so
+/// contexts built by the same registrations in the same order (one per
+/// thread, say) can run each other's units. Constants are left out: they are
+/// folded into the unit. Only comparable within one process, because host
+/// types are identified by their Rust `TypeId`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Fingerprint {
+    /// A hash of each host type, in id order.
+    defs: Vec<u64>,
+    /// A hash of each host function, in index order.
+    host_fns: Vec<u64>,
+}
+
+impl Fingerprint {
+    /// Does this have every registration of `base`, at the same place? True
+    /// for a context that got more modules after a unit was compiled:
+    /// registration only appends.
+    pub fn extends(&self, base: &Fingerprint) -> bool {
+        self.defs.starts_with(&base.defs) && self.host_fns.starts_with(&base.host_fns)
+    }
+}
+
 /// All host registrations visible to a compilation. Shared (immutably)
 /// between the checker and every VM spun from the owning `Context`.
 ///
@@ -222,15 +247,8 @@ impl Registry {
         }
     }
 
-    /// Identifies what a compiled unit relies on: which host function has
-    /// which index and signature, and which host type has which id.
-    ///
-    /// It is computed from the registrations, not handed out per registry,
-    /// so contexts built by the same registrations in the same order (one
-    /// per thread, say) can run each other's units. Constants are left out:
-    /// they are folded into the unit. Only comparable within one process,
-    /// because host types are identified by their Rust `TypeId`.
-    pub fn fingerprint(&self) -> u64 {
+    /// The [`Fingerprint`] of the registrations so far.
+    pub fn fingerprint(&self) -> Fingerprint {
         /// Feeds formatted text to a hasher without building the string.
         struct HashText<'a>(&'a mut DefaultHasher);
         impl std::fmt::Write for HashText<'_> {
@@ -240,17 +258,31 @@ impl Registry {
             }
         }
 
-        let mut h = DefaultHasher::new();
-        // The `Debug` form, because `DefKind` holds floats and so has no
-        // `Hash`; it also covers any field added later.
-        write!(HashText(&mut h), "{:?}", self.defs.defs).expect("hashing cannot fail");
-        for (idx, entry) in self.host_fns.iter().enumerate() {
-            entry.sig.hash(&mut h);
-            self.host_ref(idx as u32)
-                .map(|r| (r.kind, r.owner, &r.decl.name))
-                .hash(&mut h);
+        let host_defs = self.defs.defs.iter().skip(FIRST_FREE_DEF as usize);
+        Fingerprint {
+            defs: host_defs
+                .map(|def| {
+                    let mut h = DefaultHasher::new();
+                    // The `Debug` form, because `DefKind` holds floats and so
+                    // has no `Hash`; it also covers any field added later.
+                    write!(HashText(&mut h), "{def:?}").expect("hashing cannot fail");
+                    h.finish()
+                })
+                .collect(),
+            host_fns: self
+                .host_fns
+                .iter()
+                .enumerate()
+                .map(|(idx, entry)| {
+                    let mut h = DefaultHasher::new();
+                    entry.sig.hash(&mut h);
+                    self.host_ref(idx as u32)
+                        .map(|r| (r.kind, r.owner, &r.decl.name))
+                        .hash(&mut h);
+                    h.finish()
+                })
+                .collect(),
         }
-        h.finish()
     }
 
     /// Host indices no declaration claimed — always empty once
@@ -367,8 +399,18 @@ mod tests {
             registry_of(vec![one_fn("a", "f"), one_fn("b", "f")]).fingerprint(),
             registry_of(vec![one_fn("b", "f"), one_fn("a", "f")]).fingerprint(),
         ];
-        let distinct: std::collections::HashSet<u64> = prints.into_iter().collect();
-        assert_eq!(distinct.len(), prints.len(), "{prints:?}");
+        for (i, a) in prints.iter().enumerate() {
+            assert!(prints[i + 1..].iter().all(|b| a != b), "{prints:?}");
+        }
+    }
+
+    #[test]
+    fn a_fingerprint_extends_only_what_it_begins_with() {
+        let a = registry_of(vec![one_fn("a", "f")]).fingerprint();
+        let b = registry_of(vec![one_fn("b", "f")]).fingerprint();
+        let ab = registry_of(vec![one_fn("a", "f"), one_fn("b", "f")]).fingerprint();
+        assert!(ab.extends(&a) && ab.extends(&ab));
+        assert!(!ab.extends(&b) && !a.extends(&ab) && !a.extends(&b));
     }
 
     /// A method's owner is its type, and a function's is its module — the

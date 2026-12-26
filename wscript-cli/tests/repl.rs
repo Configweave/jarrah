@@ -55,3 +55,29 @@ fn a_dyn_field_works_after_a_new_declaration() {
     assert_eq!(err, "", "{out}");
     assert!(out.lines().any(|l| l.ends_with("rex")), "{out}");
 }
+
+/// `show` runs in the unit of the `let` line, which was compiled before
+/// `Dog` existed.
+#[test]
+fn an_earlier_function_shows_a_type_declared_later() {
+    let session = |display: &str| {
+        repl(&format!(
+            "trait Speak {{ fn speak(self) -> string }}\n\
+             struct H {{ f: fn(dyn Speak) -> string }}\n\
+             fn show(s: dyn Speak) -> string {{ str(s) }}\n\
+             let h = H {{ f: show }}\n\
+             struct Dog {{ name: string }}\n\
+             impl Speak for Dog {{ fn speak(self) -> string {{ self.name }} }}\n\
+             {display}\
+             (h.f)(Dog {{ name: \"rex\" }})\n"
+        ))
+    };
+    let (out, err) = session("");
+    assert_eq!(err, "", "{out}");
+    assert!(out.contains("Dog { name: \"rex\" }"), "{out}");
+
+    let (out, err) =
+        session("impl Display for Dog { fn fmt(self) -> string { \"dog \" + self.name } }\n");
+    assert_eq!(err, "", "{out}");
+    assert!(out.lines().any(|l| l.ends_with("dog rex")), "{out}");
+}

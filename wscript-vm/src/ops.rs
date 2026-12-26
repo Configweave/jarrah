@@ -24,7 +24,7 @@
 use std::cmp::Ordering;
 use std::rc::Rc;
 
-use wscript_core::defs::{DefId, DefKind, VariantKind};
+use wscript_core::defs::{DefId, DefTable, VariantKind};
 use wscript_core::value::{Key, MAX_VALUE_DEPTH, Value};
 
 use crate::{RuntimeError, Vm};
@@ -119,6 +119,7 @@ impl Vm {
                 }
                 if let Some(&proto) = self.unit_impls().eq.get(&x.def.0) {
                     let r = self.call_proto_nested(
+                        self.cur_unit,
                         proto,
                         vec![Value::Struct(x.clone()), Value::Struct(y.clone())],
                     )?;
@@ -149,6 +150,7 @@ impl Vm {
                 }
                 if let Some(&proto) = self.unit_impls().eq.get(&x.def.0) {
                     let r = self.call_proto_nested(
+                        self.cur_unit,
                         proto,
                         vec![Value::Enum(x.clone()), Value::Enum(y.clone())],
                     )?;
@@ -225,6 +227,7 @@ impl Vm {
             (Value::Struct(x), Value::Struct(y)) if x.def == y.def => {
                 if let Some(&proto) = self.unit_impls().cmp.get(&x.def.0) {
                     let r = self.call_proto_nested(
+                        self.cur_unit,
                         proto,
                         vec![Value::Struct(x.clone()), Value::Struct(y.clone())],
                     )?;
@@ -256,6 +259,7 @@ impl Vm {
             (Value::Enum(x), Value::Enum(y)) if x.def == y.def => {
                 if let Some(&proto) = self.unit_impls().cmp.get(&x.def.0) {
                     let r = self.call_proto_nested(
+                        self.cur_unit,
                         proto,
                         vec![Value::Enum(x.clone()), Value::Enum(y.clone())],
                     )?;
@@ -380,13 +384,17 @@ impl Vm {
     /// Display with custom `Display` impls (used by print/str/fmt).
     pub(crate) fn display_value(&mut self, v: &Value) -> Result<String, RuntimeError> {
         let mut out = String::new();
-        self.fmt_value(v, &mut out, false, 0)?;
+        self.fmt_value(v, self.cur_unit, &mut out, false, 0)?;
         Ok(out)
     }
 
+    /// `unit` is the index of the unit whose tables the type numbers in `v`
+    /// refer to: the running one, until the walk enters a `dyn` value. Its
+    /// concrete type may be one that the running unit does not know.
     fn fmt_value(
         &mut self,
         v: &Value,
+        unit: usize,
         out: &mut String,
         nested: bool,
         depth: usize,
@@ -397,16 +405,16 @@ impl Vm {
         self.charge_structural()?;
         // Custom Display impls take priority for nominal types.
         let custom = match v {
-            Value::Struct(s) => self.unit_impls().display.get(&s.def.0).copied(),
-            Value::Enum(e) => self.unit_impls().display.get(&e.def.0).copied(),
+            Value::Struct(s) => self.impls_of(unit).display.get(&s.def.0).copied(),
+            Value::Enum(e) => self.impls_of(unit).display.get(&e.def.0).copied(),
             Value::Dyn(d) => {
-                let inner = d.inner.clone();
-                return self.fmt_value(&inner, out, nested, depth + 1);
+                let unit = self.unit_index(d.unit)?;
+                return self.fmt_value(&d.inner, unit, out, nested, depth + 1);
             }
             _ => None,
         };
         if let Some(proto) = custom {
-            let r = self.call_proto_nested(proto, vec![v.clone()])?;
+            let r = self.call_proto_nested(unit, proto, vec![v.clone()])?;
             return match r {
                 Value::Str(s) => {
                     out.push_str(&s);
@@ -427,7 +435,7 @@ impl Vm {
                     if i > 0 {
                         out.push_str(", ");
                     }
-                    self.fmt_value(&x, out, true, depth + 1)?;
+                    self.fmt_value(&x, unit, out, true, depth + 1)?;
                     i += 1;
                 }
                 out.push(']');
@@ -444,16 +452,16 @@ impl Vm {
                         out.push_str(", ");
                     }
                     first = false;
-                    self.fmt_value(&k.to_value(), out, true, depth + 1)?;
+                    self.fmt_value(&k.to_value(), unit, out, true, depth + 1)?;
                     out.push_str(": ");
-                    self.fmt_value(&x, out, true, depth + 1)?;
+                    self.fmt_value(&x, unit, out, true, depth + 1)?;
                 }
                 out.push('}');
                 Ok(())
             }
             Value::Struct(s) => {
                 let (name, field_names) = {
-                    let defs = self.unit_defs();
+                    let defs = self.defs_of(unit);
                     let name = defs.name_of(s.def).to_string();
                     let names: Vec<String> = defs
                         .as_struct(s.def)
@@ -461,10 +469,7 @@ impl Vm {
                         .unwrap_or_default();
                     (name, names)
                 };
-                let opaque = matches!(
-                    self.unit_defs().get(s.def),
-                    DefKind::Struct(sd) if sd.opaque
-                );
+                let opaque = self.defs_of(unit).as_struct(s.def).is_some_and(|sd| sd.opaque);
                 out.push_str(&name);
                 if opaque {
                     out.push_str(" { <opaque> }");
@@ -482,7 +487,7 @@ impl Vm {
                         out.push_str(n);
                         out.push_str(": ");
                     }
-                    self.fmt_value(&x, out, true, depth + 1)?;
+                    self.fmt_value(&x, unit, out, true, depth + 1)?;
                     i += 1;
                 }
                 out.push_str(" }");
@@ -490,7 +495,7 @@ impl Vm {
             }
             Value::Enum(e) => {
                 let (enum_name, vname, kind, field_names) = {
-                    let defs = self.unit_defs();
+                    let defs = self.defs_of(unit);
                     let enum_name = defs.name_of(e.def).to_string();
                     let (vname, kind, names) = defs
                         .as_enum(e.def)
@@ -521,7 +526,7 @@ impl Vm {
                             if i > 0 {
                                 out.push_str(", ");
                             }
-                            self.fmt_value(&x, out, true, depth + 1)?;
+                            self.fmt_value(&x, unit, out, true, depth + 1)?;
                             i += 1;
                         }
                         out.push(')');
@@ -539,7 +544,7 @@ impl Vm {
                                 out.push_str(n);
                                 out.push_str(": ");
                             }
-                            self.fmt_value(&x, out, true, depth + 1)?;
+                            self.fmt_value(&x, unit, out, true, depth + 1)?;
                             i += 1;
                         }
                         out.push_str(" }");
@@ -548,16 +553,15 @@ impl Vm {
                 Ok(())
             }
             other => {
-                out.push_str(&other_display(other, self, nested));
+                out.push_str(&other_display(other, self.defs_of(unit), nested));
                 Ok(())
             }
         }
     }
 }
 
-fn other_display(v: &Value, vm: &Vm, nested: bool) -> String {
+fn other_display(v: &Value, defs: &DefTable, nested: bool) -> String {
     // Primitives and remaining kinds: reuse the structural renderer.
-    let defs = vm.unit_defs();
     let mut s = v.display(defs);
     if nested && matches!(v, Value::Str(_) | Value::Char(_)) {
         s = match v {

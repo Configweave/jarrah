@@ -72,7 +72,7 @@ term module {
 
 term compiled_unit {
   term       = "CompiledUnit"
-  definition = "The output of `ctx.compile(source)` — the typed, compiled script. `Send + Sync`, so it can be shared across threads and run on one Vm per thread. Runs only on a Vm whose Context has the same registrations as the one that compiled it."
+  definition = "The output of `ctx.compile(source)` — the typed, compiled script. `Send + Sync`, so it can be shared across threads and run on one Vm per thread. Runs only on a Vm whose Context has the registrations of the one that compiled it, in the same order."
   aliases    = ["unit"]
   audience   = :both
 }

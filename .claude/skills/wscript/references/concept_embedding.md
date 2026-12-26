@@ -61,7 +61,7 @@ Names are documentation, not type structure: `fn(int) -> int` is one type howeve
 
 Nothing is ambient (capability-style): a script can only touch what you registered. Compile once, share the `Context` and `CompiledUnit` across threads, and spin one `Vm` per thread. See [interop types](../references/concept_interop_types.md) for exposing data, and the **Embed wscript in a Rust application** process for the full runbook.
 
-A unit runs on a `Vm` built from the `Context` that compiled it, or from a `Context` with the same registrations in the same order. On any other `Vm` the call is an error and no script code runs. Function values can go from one unit to another on the same `Vm`: each one runs in the unit that made it. A `Vm` that has not loaded that unit reports a fault. In a stack trace, the frames of a unit other than the one the host called have no source location.
+A unit runs on a `Vm` built from the `Context` that compiled it, or from a `Context` with the same registrations in the same order. More registrations after those are allowed. On any other `Vm` the call is an error and no script code runs. Function values can go from one unit to another on the same `Vm`: each one runs in the unit that made it. A `Vm` that has not loaded that unit reports a fault. In a stack trace, the frames of a unit other than the one the host called have no source location. A script-declared struct or enum value belongs to the unit that made it: to use one in another unit, pass it as a `dyn` value or convert it through a host type. Without that, the other unit can show a wrong type name or run the wrong `Display`, `Eq` or `Ord` implementation, because it reads the type number in its own table.
 
 ## Embedding a project
 

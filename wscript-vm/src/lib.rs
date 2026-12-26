@@ -23,7 +23,7 @@ use std::sync::Arc;
 
 use wscript_core::bytecode::{CallTarget, CompiledUnit, FaultCode, Instr};
 use wscript_core::host::{HostCallable, HostCtx, HostError};
-use wscript_core::registry::Registry;
+use wscript_core::registry::{Fingerprint, Registry};
 use wscript_core::value::{Closure, DynObj, Key, Value};
 
 /// The fault types live in `wscript-core` so `HostError` can carry a
@@ -149,7 +149,7 @@ pub struct Vm {
     units: Vec<UnitState>,
     unit_ids: HashMap<u64, usize>,
     /// [`Registry::fingerprint`] of the registry this was built from.
-    registry: u64,
+    registry: Fingerprint,
     /// The unit of the topmost frame, kept here so the dispatch loop does
     /// not read it from the frame. [`Vm::push_frame`],
     /// [`Transfer::transfer_out`] and [`Vm::unwind`] maintain it.
@@ -258,14 +258,15 @@ impl Vm {
 
     /// Load (or find the cached copy of) a compiled unit.
     ///
-    /// Fails when the unit was compiled against other host registrations
-    /// than this `Vm` was built from: its host calls are indices, and here
-    /// they would name other functions.
+    /// Fails when this `Vm` does not have the host registrations that the
+    /// unit was compiled against, at the same places: host calls are
+    /// indices, and here they would name other functions. Registrations
+    /// that this `Vm` has after those do no harm.
     pub fn load(&mut self, unit: &CompiledUnit) -> Result<usize, RuntimeError> {
         if let Some(&idx) = self.unit_ids.get(&unit.id) {
             return Ok(idx);
         }
-        if unit.registry != self.registry {
+        if !self.registry.extends(&unit.registry) {
             return Err(self.fault(
                 "the unit was compiled against a context with other host registrations \
                  than the context of this Vm",
@@ -349,12 +350,12 @@ impl Vm {
 
     /// Index of the unit with this id, for a value that carries one. The
     /// running unit is nearly always the answer, so it is tried first.
-    fn unit_index(&self, id: u64) -> Result<usize, RuntimeError> {
-        if self.units[self.cur_unit].unit.id == id {
+    pub(crate) fn unit_index(&self, id: u64) -> Result<usize, RuntimeError> {
+        if self.units.get(self.cur_unit).is_some_and(|u| u.unit.id == id) {
             return Ok(self.cur_unit);
         }
         self.unit_ids.get(&id).copied().ok_or_else(|| {
-            self.fault("cannot call a function value of a unit that this Vm has not loaded")
+            self.fault("a function or `dyn` value comes from a unit that this Vm has not loaded")
         })
     }
 
@@ -459,11 +460,12 @@ impl Vm {
 
     pub(crate) fn call_proto_nested(
         &mut self,
+        unit: usize,
         proto: u32,
         args: Vec<Value>,
     ) -> Result<Value, RuntimeError> {
         let entry_depth = self.frames.len();
-        self.push_frame(self.cur_unit, proto, usize::MAX, None, Args::Values(&args))?;
+        self.push_frame(unit, proto, usize::MAX, None, Args::Values(&args))?;
         self.execute(entry_depth)
     }
 
@@ -517,7 +519,12 @@ impl Vm {
     /// Defs of the current unit, falling back to the registry's when none
     /// is loaded. Total, so structural ops are safe on a fresh `Vm`.
     pub(crate) fn unit_defs(&self) -> &wscript_core::defs::DefTable {
-        match self.units.get(self.cur_unit) {
+        self.defs_of(self.cur_unit)
+    }
+
+    /// Like [`Vm::unit_defs`], for the unit with this index.
+    pub(crate) fn defs_of(&self, unit: usize) -> &wscript_core::defs::DefTable {
+        match self.units.get(unit) {
             Some(u) => &u.unit.defs,
             None => &self.base_defs,
         }
@@ -526,7 +533,12 @@ impl Vm {
     /// Custom operator impls of the current unit; empty when none is
     /// loaded (a unit-less VM has no script `impl`s by construction).
     pub(crate) fn unit_impls(&self) -> &wscript_core::bytecode::ImplMaps {
-        match self.units.get(self.cur_unit) {
+        self.impls_of(self.cur_unit)
+    }
+
+    /// Like [`Vm::unit_impls`], for the unit with this index.
+    pub(crate) fn impls_of(&self, unit: usize) -> &wscript_core::bytecode::ImplMaps {
+        match self.units.get(unit) {
             Some(u) => &u.unit.impls,
             None => &self.no_impls,
         }

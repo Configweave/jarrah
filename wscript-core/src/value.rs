@@ -355,15 +355,15 @@ impl Value {
                 out.push_str(" }");
             }
             Value::Enum(e) => {
-                let (variant, kind, names) = match defs.as_enum(e.def) {
-                    Some(ed) => {
-                        let v = &ed.variants[e.tag as usize];
-                        (
-                            v.name.clone(),
-                            v.kind,
-                            v.fields.iter().map(|(n, _)| n.clone()).collect::<Vec<_>>(),
-                        )
-                    }
+                let (variant, kind, names) = match defs
+                    .as_enum(e.def)
+                    .and_then(|ed| ed.variants.get(e.tag as usize))
+                {
+                    Some(v) => (
+                        v.name.clone(),
+                        v.kind,
+                        v.fields.iter().map(|(n, _)| n.clone()).collect::<Vec<_>>(),
+                    ),
                     None => (format!("<tag {}>", e.tag), VariantKind::Tuple, vec![]),
                 };
                 // Builtin Option/Result render without the enum name prefix
