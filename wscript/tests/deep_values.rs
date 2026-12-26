@@ -9,8 +9,9 @@ use std::collections::BTreeMap;
 use wscript::core::defs::DefId;
 use wscript::core::value::Key;
 use wscript::{
-    CompiledUnit, Context, DefTable, Error, FromValue, HostError, IntoValue, MAX_CONVERSION_DEPTH,
-    Module, Script, ScriptType, Shared, Type, Value, Vm,
+    CompiledUnit, Context, DefTable, Error, Fault, FromValue, HostCtx, HostError, IntoValue,
+    MAX_CONVERSION_DEPTH, Module, REENTRY_DEPTH_LIMIT, Script, ScriptClosure, ScriptType, Shared,
+    Type, Value, Vm,
 };
 use wscript_std::DynValue;
 
@@ -81,6 +82,12 @@ fn context() -> Context {
     types.fn_("make", |depth: i64| {
         (0..depth).fold(DynValue::Null, |v, _| DynValue::List(vec![v]))
     });
+    types.fn_(
+        "reenter",
+        |ctx: &mut dyn HostCtx, cb: ScriptClosure<(i64,), i64>, x: i64| -> Fault<i64> {
+            Fault(cb.call(ctx, (x,)))
+        },
+    );
     wscript_std::all_modules(Vec::new())
         .into_iter()
         .fold(Context::new(), Context::module)
@@ -197,13 +204,6 @@ fn nested_node(unit: &CompiledUnit, depth: usize) -> Value {
     (0..depth).fold(node(vec![]), |v, _| node(vec![v]))
 }
 
-/// Keep `v` alive to the end of the process. Its drop recurses, and these
-/// tests are about the conversion only.
-fn leak(v: Value) -> Value {
-    std::mem::forget(v.clone());
-    v
-}
-
 #[track_caller]
 fn assert_too_deep<T: std::fmt::Debug>(result: Result<T, Error>) {
     let message = match result {
@@ -262,11 +262,11 @@ fn very_deep_values_without_a_cycle_give_an_error() {
     let ctx = context();
     let unit = unit(&ctx);
     let mut vm = Vm::new(&ctx);
-    let list = leak(nested_list(&unit, 100_000));
+    let list = nested_list(&unit, 100_000);
     assert_too_deep(vm.call_values(&unit, "json_text", vec![list]));
-    let map = leak(nested_map(&unit, 100_000));
+    let map = nested_map(&unit, 100_000);
     assert_too_deep(vm.call_values(&unit, "toml_text", vec![map]));
-    let node = leak(nested_node(&unit, 100_000));
+    let node = nested_node(&unit, 100_000);
     assert_too_deep(vm.call_values(&unit, "count", vec![node]));
 }
 
@@ -350,6 +350,92 @@ fn the_depth_limit_fits_in_a_thread_stack() {
         assert_too_deep(vm.call_values(&unit, "json_text", vec![list]));
         let node = nested_node(&unit, depth + 1);
         assert_too_deep(vm.call_values(&unit, "count", vec![node]));
+    };
+    std::thread::Builder::new()
+        .stack_size(2 * 1024 * 1024)
+        .spawn(run)
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+const NESTED: &str = r#"
+use json
+use types
+
+fn convert(v: Value) -> int { json::to_string(v).len() }
+
+fn closures(n: int, v: Value) -> int {
+    if n == 0 { convert(v) } else { [n].map(|x: int| closures(x - 1, v)).sum() }
+}
+
+fn comparators(n: int, v: Value) -> int {
+    if n == 0 { return convert(v) }
+    let l = [n, n]
+    l.sort_by(|a: int, b: int| comparators(n - 1, v))
+    n
+}
+
+fn callbacks(n: int, v: Value) -> int {
+    if n == 0 { convert(v) } else { types::reenter(|x| callbacks(x - 1, v), n) }
+}
+
+// The lists take nearly all of the nesting that a structural walk may have.
+struct Shown { n: int, v: Value }
+impl Display for Shown {
+    fn fmt(self) -> string {
+        if self.n == 1 { return json::to_string(self.v) }
+        str([[[[[Shown { n: self.n - 1, v: self.v }]]]]])
+    }
+}
+fn displays(n: int, v: Value) -> int { str(Shown { n: n, v: v }).len() }
+
+struct Same { n: int, v: Value }
+impl Eq for Same {
+    fn eq(self, other: Same) -> bool {
+        if self.n == 1 { return convert(self.v) > 0 }
+        let next = Same { n: self.n - 1, v: self.v }
+        [[[[[next]]]]] == [[[[[next]]]]]
+    }
+}
+fn equals(n: int, v: Value) -> int {
+    let s = Same { n: n, v: v }
+    if s == s { 1 } else { 0 }
+}
+"#;
+
+/// The limit of nested calls and the limit of conversions hold together: a
+/// conversion at its limit, below as many nested calls as a VM allows, fits
+/// in the 2 MiB stack of a Rust thread.
+#[test]
+fn a_deep_conversion_in_nested_calls_fits_in_a_thread_stack() {
+    let run = || {
+        let ctx = context();
+        let unit = ctx.compile(NESTED).unwrap();
+        let mut vm = Vm::new(&ctx);
+        let depth = MAX_CONVERSION_DEPTH / 2 - 1;
+        let calls = Value::Int(REENTRY_DEPTH_LIMIT as i64);
+        for name in ["closures", "comparators", "callbacks", "displays", "equals"] {
+            for (value, nested) in [
+                ("list", nested_list as fn(&CompiledUnit, usize) -> Value),
+                ("map", nested_map),
+            ] {
+                println!("{name}, {value}");
+                let fits = nested(&unit, depth);
+                vm.call_values(&unit, name, vec![calls.clone(), fits])
+                    .unwrap();
+                let too_deep = nested(&unit, 100_000);
+                assert_too_deep(vm.call_values(&unit, name, vec![calls.clone(), too_deep]));
+            }
+            // The calls are at their limit: one more is a fault.
+            let more = Value::Int(REENTRY_DEPTH_LIMIT as i64 + 1);
+            let fault = vm.call_values(&unit, name, vec![more, null(&unit)]);
+            let message = fault.unwrap_err().to_string();
+            assert!(
+                message.contains("too many nested calls") || message.contains("re-entry too deep"),
+                "{message}"
+            );
+        }
     };
     std::thread::Builder::new()
         .stack_size(2 * 1024 * 1024)

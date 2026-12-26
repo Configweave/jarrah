@@ -15,6 +15,7 @@
 //! the threat model and may panic.
 
 mod builtins;
+mod memory;
 mod ops;
 
 use std::collections::HashMap;
@@ -22,9 +23,10 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use wscript_core::bytecode::{CallTarget, CompiledUnit, FaultCode, Instr};
+use wscript_core::contents::Contents;
 use wscript_core::host::{HostCallable, HostCtx, HostError};
 use wscript_core::registry::{Fingerprint, Registry};
-use wscript_core::value::{Closure, DynObj, Key, Value};
+use wscript_core::value::{Closure, DynObj, Value};
 
 /// The fault types live in `wscript-core` so `HostError` can carry a
 /// script fault across the host boundary (script callbacks); the VM's
@@ -65,16 +67,40 @@ pub fn stdout_sink() -> PrintHook {
 /// thread-local installed by a free function. Collecting them here means a
 /// `Vm` is fully described by the value it was built from.
 pub struct VmConfig {
-    /// Execution budget in dispatched instructions; see [`Vm::set_fuel`].
+    /// Execution budget in dispatched instructions, copied bytes and copied
+    /// elements; see [`Vm::set_fuel`].
     /// `None` (the default) is unmetered.
     pub fuel: Option<u64>,
     /// Script call-depth limit; see [`Vm::set_call_depth_limit`].
     pub call_depth: usize,
-    /// Maximum concurrently-nested host→script re-entries. Each level holds
-    /// a full nested dispatch-loop native frame (tens of KiB in debug
-    /// builds), so this is sized to fit a 2 MiB thread stack with a wide
-    /// margin — deeper ping-pong than this is pathological.
+    /// Maximum concurrently-nested calls from native code back into script:
+    /// callbacks of host functions, closures that a builtin calls (`map`,
+    /// `sort_by`, ...) and custom operator impls (`Display`, `Eq`, `Ord`).
+    /// One more faults. See [`REENTRY_DEPTH_LIMIT`].
     pub reentry_depth: usize,
+    /// The most bytes that the values of scripts may take. `None` (the
+    /// default) is no limit. A script that passes it faults with a trappable
+    /// "memory limit exceeded" [`RuntimeError`], and the `Vm` can be used
+    /// again.
+    ///
+    /// Counted: strings, lists, maps, structs, enums, closures, `dyn` values
+    /// and captured variables, each with 64 bytes on top of its contents; the
+    /// register stack; and the copies that a builtin makes while it runs. A
+    /// value counts one time, as long as anything refers to it: a script, a
+    /// cycle of values, or the host. Arguments from the host and results of
+    /// host functions count from the moment that a script gets them.
+    ///
+    /// Not counted: the compiled script, the contents of opaque host
+    /// values, what a host function allocates for itself, what the host puts
+    /// into a value that the script already has (`Shared::set`), and the few
+    /// bytes that a dead value keeps while a `weak` still refers to it.
+    ///
+    /// The sizes are close estimates, not those of the allocator. The size of
+    /// a large copy is checked before it is made, and small allocations can
+    /// pass the limit by 1/16 before the fault. The process can need more for
+    /// a moment, for example two times the size of a string while it is
+    /// made. The bookkeeping makes each allocation slower.
+    pub memory_limit: Option<usize>,
     /// Where `print`/`println` deliver their text.
     pub out: PrintHook,
 }
@@ -85,6 +111,7 @@ impl Default for VmConfig {
             fuel: None,
             call_depth: DEFAULT_CALL_DEPTH_LIMIT,
             reentry_depth: REENTRY_DEPTH_LIMIT,
+            memory_limit: None,
             out: stdout_sink(),
         }
     }
@@ -96,6 +123,7 @@ impl std::fmt::Debug for VmConfig {
             .field("fuel", &self.fuel)
             .field("call_depth", &self.call_depth)
             .field("reentry_depth", &self.reentry_depth)
+            .field("memory_limit", &self.memory_limit)
             .field("out", &"<sink>")
             .finish()
     }
@@ -160,12 +188,20 @@ pub struct Vm {
     depth_limit: usize,
     /// Execution budget; see [`Vm::set_fuel`]. `None` means unmetered.
     fuel: Option<u64>,
-    /// Live host→script re-entries (`HostCtx::call_value`). Each one adds
-    /// *native* stack (a nested dispatch loop plus the host closure), so
-    /// it gets its own, much smaller limit than script frame depth.
-    reentry_depth: usize,
-    /// Ceiling for `reentry_depth`; see [`VmConfig::reentry_depth`].
-    reentry_limit: usize,
+    /// Live nested dispatch loops: script code called by a host function
+    /// (`HostCtx::call_value`), by a builtin, or by a custom operator impl.
+    /// Each one adds *native* stack, so they get their own, much smaller
+    /// limit than script frame depth.
+    nested_loops: usize,
+    /// Ceiling for `nested_loops`; see [`VmConfig::reentry_depth`].
+    nested_limit: usize,
+    /// The level at which a structural walk (eq/cmp/clone/display) starts:
+    /// 0, or inside a custom operator impl the level of the walk that
+    /// called it.
+    walk_depth: usize,
+    /// The ledger of the memory limit; `None` without a limit. See
+    /// [`VmConfig::memory_limit`].
+    memory: Option<Box<memory::Memory>>,
     /// Where `print`/`println` deliver their text.
     out: PrintHook,
     /// Defs visible before any unit is loaded (builtins + host
@@ -175,16 +211,18 @@ pub struct Vm {
     no_impls: wscript_core::bytecode::ImplMaps,
 }
 
-/// Maximum concurrently-nested host→script re-entries; see
-/// [`Vm::reentry_depth`]. Each level holds a full nested dispatch-loop
-/// native frame (tens of KiB in debug builds), so this is sized to fit
-/// a 2 MiB thread stack with a wide margin — host↔script ping-pong
-/// deeper than this is pathological.
+/// Default for [`VmConfig::reentry_depth`]. Each level holds a full nested
+/// dispatch-loop native frame (tens of KiB in debug builds), so this is
+/// sized to fit a 2 MiB thread stack. An embedder that runs scripts on a
+/// larger stack can set a higher limit.
 pub const REENTRY_DEPTH_LIMIT: usize = 32;
 
 /// Default script call-depth limit (frames, not bytes — script frames
 /// live on the heap-allocated register stack).
 pub const DEFAULT_CALL_DEPTH_LIMIT: usize = 10_000;
+
+/// Fault message for recursion past either limit.
+const STACK_OVERFLOW: &str = "stack overflow: too many nested calls";
 
 impl Vm {
     /// Build a VM against `registry`, configured by `config`.
@@ -203,8 +241,12 @@ impl Vm {
             frames: Vec::new(),
             depth_limit: config.call_depth,
             fuel: config.fuel,
-            reentry_depth: 0,
-            reentry_limit: config.reentry_depth,
+            nested_loops: 0,
+            nested_limit: config.reentry_depth,
+            walk_depth: 0,
+            memory: config
+                .memory_limit
+                .map(|limit| Box::new(memory::Memory::new(limit))),
             out: config.out,
             base_defs: registry.defs.clone(),
             no_impls: wscript_core::bytecode::ImplMaps::default(),
@@ -230,7 +272,8 @@ impl Vm {
     }
 
     /// Set the fuel tank. `Some(n)`: subsequent execution may dispatch at
-    /// most `n` instructions (1 instruction = 1 fuel, uniformly; a host
+    /// most `n` instructions (1 instruction = 1 fuel; copies and structural
+    /// operations cost more, see below; a host
     /// call costs 1 for the dispatch, what the host function does
     /// internally is not metered) before faulting with a trappable
     /// "fuel exhausted" [`RuntimeError`]. `None` (the default): execution
@@ -245,6 +288,18 @@ impl Vm {
     /// `print`/`str` of containers) additionally charge ~1 fuel per value
     /// visited, so comparing or rendering a huge structure cannot run
     /// unmetered inside a single dispatched instruction.
+    ///
+    /// Copies cost more: 1 fuel for each byte of a string and for each
+    /// element of a list or a map that an operator or a builtin copies.
+    /// That covers `+` and interpolation on strings, `print`/`str`/`fmt` of
+    /// strings, the width and the float precision of a `fmt` placeholder,
+    /// the string methods that return a new string or list, the
+    /// list and map methods that return a new collection, and the ones that
+    /// first copy the receiver (`contains`, `index_of`, `sum`, `min`, `max`
+    /// and each method that takes a function). `sort` costs `n * log2(n)`
+    /// on primitive elements, and `n` plus the comparisons on others.
+    /// Not charged: bytes and elements that are only read or moved in place
+    /// (`==` on strings, `len`, `find`, `reverse`, `insert`, `remove`).
     pub fn set_fuel(&mut self, fuel: Option<u64>) {
         self.fuel = fuel;
     }
@@ -291,6 +346,9 @@ impl Vm {
         args: Vec<Value>,
     ) -> Result<Value, RuntimeError> {
         let unit_idx = self.load(unit)?;
+        for arg in &args {
+            self.track(arg)?;
+        }
         let entry_depth = self.frames.len();
         self.push_frame(unit_idx, proto, usize::MAX, None, Args::Values(&args))?;
         let result = self.execute(entry_depth);
@@ -387,7 +445,7 @@ impl Vm {
         args: Args<'_>,
     ) -> Result<(), RuntimeError> {
         if self.frames.len() >= self.depth_limit {
-            return Err(self.fault("stack overflow: too many nested calls"));
+            return Err(self.fault(STACK_OVERFLOW));
         }
         let base = self.stack_top();
         let n_regs = self.units[unit].unit.protos[proto as usize].n_regs as usize;
@@ -398,6 +456,9 @@ impl Vm {
         // args somewhere addressable rather than off the end of the stack.
         let needed = base + n_regs.max(args.len());
         if self.stack.len() < needed {
+            if needed > self.stack.capacity() {
+                self.check_room((needed - self.stack.capacity()) * memory::VALUE_BYTES)?;
+            }
             self.stack.resize(needed, Value::Unit);
         }
         match args {
@@ -434,9 +495,8 @@ impl Vm {
     ) -> Result<Value, RuntimeError> {
         match f {
             Value::Closure(c) => {
-                let entry_depth = self.frames.len();
-                self.push_closure(c.clone(), usize::MAX, Args::Values(&args))?;
-                self.execute(entry_depth)
+                let unit = self.unit_index(c.unit)?;
+                self.execute_nested(unit, c.proto, Some(c.clone()), &args)
             }
             other => Err(self.fault(format!("cannot call a {} value", other.kind_name()))),
         }
@@ -447,30 +507,61 @@ impl Vm {
     /// `call_function`, frames are unwound on `Err` — the host may catch
     /// the error and continue, so no stale frames can be left behind.
     fn reenter(&mut self, f: &Value, args: Vec<Value>) -> Result<Value, RuntimeError> {
-        if self.reentry_depth >= self.reentry_limit {
+        // `execute_nested` has the same limit. The check here only gives the
+        // fault a message that names the host function.
+        if self.nested_loops >= self.nested_limit {
             return Err(
                 self.fault("host re-entry too deep (host function and script calling each other?)")
             );
         }
-        self.reentry_depth += 1;
+        for arg in &args {
+            self.track(arg)?;
+        }
         let entry_depth = self.frames.len();
         let result = self.call_function(f, args);
         if result.is_err() {
             self.unwind(entry_depth);
         }
-        self.reentry_depth -= 1;
         result
     }
 
+    /// Call a custom operator impl from a structural walk that is at level
+    /// `depth`. The walks that the impl starts continue from there: all the
+    /// live walks together stay within
+    /// [`MAX_VALUE_DEPTH`](wscript_core::value::MAX_VALUE_DEPTH) levels, and
+    /// so within the native stack.
     pub(crate) fn call_proto_nested(
         &mut self,
         unit: usize,
         proto: u32,
         args: Vec<Value>,
+        depth: usize,
     ) -> Result<Value, RuntimeError> {
+        let outer = std::mem::replace(&mut self.walk_depth, depth + 1);
+        let result = self.execute_nested(unit, proto, None, &args);
+        self.walk_depth = outer;
+        result
+    }
+
+    /// Run a script function in a dispatch loop inside the running one. Each
+    /// such loop holds native stack, so this is the one place that starts
+    /// one, and the one place that counts them.
+    fn execute_nested(
+        &mut self,
+        unit: usize,
+        proto: u32,
+        closure: Option<Rc<Closure>>,
+        args: &[Value],
+    ) -> Result<Value, RuntimeError> {
+        if self.nested_loops >= self.nested_limit {
+            return Err(self.fault(STACK_OVERFLOW));
+        }
         let entry_depth = self.frames.len();
-        self.push_frame(unit, proto, usize::MAX, None, Args::Values(&args))?;
-        self.execute(entry_depth)
+        self.push_frame(unit, proto, usize::MAX, closure, Args::Values(args))?;
+        self.nested_loops += 1;
+        let result = self.execute(entry_depth);
+        self.nested_loops -= 1;
+        result
     }
 
     /// Charge one fuel for a structural-op node visit (eq/cmp/clone/
@@ -481,14 +572,45 @@ impl Vm {
     /// through [`Transfer::transfer_native`], which lends `self.fuel` the
     /// dispatch loop's tank for the duration of the call.
     pub(crate) fn charge_structural(&mut self) -> Result<(), RuntimeError> {
-        match self.fuel {
-            Some(0) => Err(self.fault("fuel exhausted")),
-            Some(n) => {
-                self.fuel = Some(n - 1);
-                Ok(())
-            }
-            None => Ok(()),
+        self.charge_fuel(1)
+    }
+
+    /// Charge `n` fuel from inside a builtin: 1 for each byte or element
+    /// that it copies. Call it before the copy, so that a script without
+    /// the fuel does not get the copy either. It draws from `self.fuel`
+    /// directly, as [`Vm::charge_structural`] does.
+    pub(crate) fn charge_fuel(&mut self, n: usize) -> Result<(), RuntimeError> {
+        if let Some(tank) = self.fuel {
+            let Some(rest) = tank.checked_sub(n as u64) else {
+                self.fuel = Some(0);
+                return Err(self.fault("fuel exhausted"));
+            };
+            self.fuel = Some(rest);
         }
+        Ok(())
+    }
+
+    /// The fault for a value of another kind than the checked bytecode
+    /// promises. Out of line, so that the many places that can raise it do
+    /// not each add to the native frame of the dispatch loop.
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn type_confusion<T>(
+        &self,
+        expected: &str,
+        found: &Value,
+    ) -> Result<T, RuntimeError> {
+        Err(self.fault(format!(
+            "type confusion: expected {expected}, found {}",
+            found.kind_name()
+        )))
+    }
+
+    /// Like [`Vm::type_confusion`], for an operation on the wrong kind.
+    #[cold]
+    #[inline(never)]
+    fn confused_op<T>(&self, op: &str, found: &Value) -> Result<T, RuntimeError> {
+        Err(self.fault(format!("type confusion: {op} on {}", found.kind_name())))
     }
 
     pub(crate) fn fault(&self, message: impl Into<String>) -> RuntimeError {
@@ -588,10 +710,7 @@ impl Vm {
                 match &reg!($base, $r) {
                     Value::$variant(x) => *x,
                     other => {
-                        return Err(self.fault(format!(
-                            concat!("type confusion: expected ", $what, ", found {}"),
-                            other.kind_name()
-                        )));
+                        return self.type_confusion($what, other);
                     }
                 }
             };
@@ -621,19 +740,16 @@ impl Vm {
                 match &reg!($base, $r) {
                     Value::Str(s) => s.clone(),
                     other => {
-                        return Err(self.fault(format!(
-                            "type confusion: expected string, found {}",
-                            other.kind_name()
-                        )));
+                        return self.type_confusion("string", other);
                     }
                 }
             };
         }
 
-        // No arm below charges fuel or restarts a block: every mutation
-        // of `pc`, and every escape into native code that could spend
-        // fuel of its own, goes through a `transfer.*` call, which does
-        // both. See [`Transfer`].
+        // No arm below touches the tank or restarts a block itself: every
+        // mutation of `pc`, every escape into native code that could spend
+        // fuel of its own, and every copy whose size the script decides
+        // goes through a `transfer.*` call. See [`Transfer`].
         loop {
             let (instr, base) = {
                 let frame = self.frames.last().unwrap();
@@ -705,12 +821,12 @@ impl Vm {
                 }
 
                 Instr::ConcatStr { dst, a, b } => {
-                    let a = string!(base, a);
-                    let b = string!(base, b);
-                    let mut s = String::with_capacity(a.len() + b.len());
-                    s.push_str(&a);
-                    s.push_str(&b);
-                    reg!(base, dst) = Value::Str(Rc::from(s.as_str()));
+                    let (a, b) = (string!(base, a), string!(base, b));
+                    let n = a.len() + b.len();
+                    transfer.charge_copy(self, n)?;
+                    self.check_room(n)?;
+                    reg!(base, dst) = concat_str(&a, &b);
+                    self.track_slot(base + dst as usize)?;
                 }
 
                 Instr::Not { dst, src } => {
@@ -787,28 +903,18 @@ impl Vm {
                                 vm.push_frame(vm.cur_unit, p, ret_slot, None, args)
                             })?;
                         }
+                        // A host function may re-enter the VM through
+                        // HostCtx::call_value (script callbacks). Builtins
+                        // re-enter a nested dispatch loop (map/filter/custom
+                        // impls) and charge for the value graphs they walk.
+                        // So both run with the tank lent to them.
                         CallTarget::Host(h) => {
-                            let host_args: Vec<Value> = (0..nargs as usize)
-                                .map(|i| self.stack[args_at + i].clone())
-                                .collect();
-                            let imp = self.host_fns[h as usize].clone();
-                            // A host function may re-enter the VM through
-                            // HostCtx::call_value (script callbacks), so it
-                            // runs with the tank lent to it.
-                            let result = transfer.transfer_native(self, |vm| {
-                                let mut ctx = VmHostCtx { vm };
-                                imp.call(&mut ctx, host_args)
-                            })?;
-                            match result {
-                                Ok(v) => reg!(base, dst) = v,
-                                Err(e) => return Err(self.host_fault(e)),
-                            }
+                            let r = transfer
+                                .transfer_native(self, |vm| vm.call_host(h, args_at, nargs))?;
+                            reg!(base, dst) = r?;
+                            self.track_slot(base + dst as usize)?;
                         }
                         CallTarget::Builtin(b) => {
-                            // Builtins re-enter a nested dispatch loop
-                            // (map/filter/custom impls) and charge for the
-                            // value graphs they walk, so they too run with
-                            // the tank lent to them.
                             let r = transfer
                                 .transfer_native(self, |vm| vm.call_builtin(b, args_at, nargs))?;
                             reg!(base, dst) = r?;
@@ -887,46 +993,17 @@ impl Vm {
                     base: abase,
                     n,
                 } => {
-                    let fields: Vec<Value> = (0..n as usize)
-                        .map(|i| self.stack[base + abase as usize + i].clone())
-                        .collect();
+                    let fields = self.window(base + abase as usize, n as usize);
                     reg!(base, dst) = Value::new_struct(wscript_core::defs::DefId(def), fields);
+                    self.track_slot(base + dst as usize)?;
                 }
                 Instr::GetField { dst, obj, idx } => {
-                    let v = match &reg!(base, obj) {
-                        Value::Struct(s) => s.fields.borrow().get(idx as usize).cloned(),
-                        Value::Enum(e) => e.fields.borrow().get(idx as usize).cloned(),
-                        other => {
-                            return Err(self.fault(format!(
-                                "type confusion: field access on {}",
-                                other.kind_name()
-                            )));
-                        }
-                    };
-                    match v {
-                        Some(v) => reg!(base, dst) = v,
-                        None => return Err(self.fault("field index out of range")),
-                    }
+                    let v = self.get_field(&reg!(base, obj), idx as usize)?;
+                    reg!(base, dst) = v;
                 }
                 Instr::SetField { obj, idx, src } => {
                     let v = reg!(base, src).clone();
-                    let fields = match &reg!(base, obj) {
-                        Value::Struct(s) => &s.fields,
-                        Value::Enum(e) => &e.fields,
-                        other => {
-                            return Err(self.fault(format!(
-                                "type confusion: field write on {}",
-                                other.kind_name()
-                            )));
-                        }
-                    };
-                    let mut fields = fields.borrow_mut();
-                    if (idx as usize) < fields.len() {
-                        fields[idx as usize] = v;
-                    } else {
-                        drop(fields);
-                        return Err(self.fault("field index out of range"));
-                    }
+                    self.set_field(&reg!(base, obj), idx as usize, v)?;
                 }
                 Instr::NewEnum {
                     dst,
@@ -935,21 +1012,15 @@ impl Vm {
                     base: abase,
                     n,
                 } => {
-                    let fields: Vec<Value> = (0..n as usize)
-                        .map(|i| self.stack[base + abase as usize + i].clone())
-                        .collect();
+                    let fields = self.window(base + abase as usize, n as usize);
                     reg!(base, dst) =
                         Value::new_enum(wscript_core::defs::DefId(def), tag as u32, fields);
+                    self.track_slot(base + dst as usize)?;
                 }
                 Instr::GetTag { dst, obj } => {
                     let tag = match &reg!(base, obj) {
                         Value::Enum(e) => e.tag as i64,
-                        other => {
-                            return Err(self.fault(format!(
-                                "type confusion: tag read on {}",
-                                other.kind_name()
-                            )));
-                        }
+                        other => return self.confused_op("tag read", other),
                     };
                     reg!(base, dst) = Value::Int(tag);
                 }
@@ -959,135 +1030,48 @@ impl Vm {
                     base: abase,
                     n,
                 } => {
-                    let items: Vec<Value> = (0..n as usize)
-                        .map(|i| self.stack[base + abase as usize + i].clone())
-                        .collect();
+                    let items = self.window(base + abase as usize, n as usize);
                     reg!(base, dst) = Value::new_list(items);
+                    self.track_slot(base + dst as usize)?;
                 }
                 Instr::NewMap {
                     dst,
                     base: abase,
                     n,
                 } => {
-                    let mut map = std::collections::BTreeMap::new();
-                    for i in 0..n as usize {
-                        let k = self.stack[base + abase as usize + i * 2].clone();
-                        let v = self.stack[base + abase as usize + i * 2 + 1].clone();
-                        let Some(key) = Key::from_value(&k) else {
-                            return Err(
-                                self.fault(format!("invalid map key of type {}", k.kind_name()))
-                            );
-                        };
-                        map.insert(key, v);
-                    }
-                    reg!(base, dst) = Value::new_map(map);
+                    let map = self.new_map(base + abase as usize, n as usize)?;
+                    reg!(base, dst) = map;
+                    self.track_slot(base + dst as usize)?;
                 }
                 Instr::ListIndexGet { dst, list, idx } => {
                     let i = int!(base, idx);
-                    let v = match &reg!(base, list) {
-                        Value::List(items) => {
-                            let items = items.borrow();
-                            if i < 0 || i as usize >= items.len() {
-                                let len = items.len();
-                                drop(items);
-                                return Err(
-                                    self.fault(format!("list index {i} out of bounds (len {len})"))
-                                );
-                            }
-                            items[i as usize].clone()
-                        }
-                        other => {
-                            return Err(self.fault(format!(
-                                "type confusion: list index on {}",
-                                other.kind_name()
-                            )));
-                        }
-                    };
+                    let v = self.list_index_get(&reg!(base, list), i)?;
                     reg!(base, dst) = v;
                 }
                 Instr::ListIndexSet { list, idx, src } => {
                     let i = int!(base, idx);
                     let v = reg!(base, src).clone();
-                    match &reg!(base, list) {
-                        Value::List(items) => {
-                            let mut items = items.borrow_mut();
-                            if i < 0 || i as usize >= items.len() {
-                                let len = items.len();
-                                drop(items);
-                                return Err(
-                                    self.fault(format!("list index {i} out of bounds (len {len})"))
-                                );
-                            }
-                            items[i as usize] = v;
-                        }
-                        other => {
-                            return Err(self.fault(format!(
-                                "type confusion: list index on {}",
-                                other.kind_name()
-                            )));
-                        }
-                    }
+                    self.list_index_set(&reg!(base, list), i, v)?;
                 }
                 Instr::MapIndexGet { dst, map, key } => {
-                    let k = reg!(base, key).clone();
-                    let Some(key) = Key::from_value(&k) else {
-                        return Err(
-                            self.fault(format!("invalid map key of type {}", k.kind_name()))
-                        );
-                    };
-                    let v = match &reg!(base, map) {
-                        Value::Map(entries) => entries.borrow().get(&key).cloned(),
-                        other => {
-                            return Err(self.fault(format!(
-                                "type confusion: map index on {}",
-                                other.kind_name()
-                            )));
-                        }
-                    };
-                    match v {
-                        Some(v) => reg!(base, dst) = v,
-                        None => {
-                            let ks = k.display(&self.units[self.cur_unit].unit.defs);
-                            return Err(self.fault(format!(
-                                "missing map key: {ks} (use .get() for an Option)"
-                            )));
-                        }
-                    }
+                    let v = self.map_index_get(&reg!(base, map), &reg!(base, key))?;
+                    reg!(base, dst) = v;
                 }
                 Instr::MapIndexSet { map, key, src } => {
-                    let k = reg!(base, key).clone();
                     let v = reg!(base, src).clone();
-                    let Some(key) = Key::from_value(&k) else {
-                        return Err(
-                            self.fault(format!("invalid map key of type {}", k.kind_name()))
-                        );
-                    };
-                    match &reg!(base, map) {
-                        Value::Map(entries) => {
-                            entries.borrow_mut().insert(key, v);
-                        }
-                        other => {
-                            return Err(self.fault(format!(
-                                "type confusion: map index on {}",
-                                other.kind_name()
-                            )));
-                        }
-                    }
+                    self.map_index_set(&reg!(base, map), &reg!(base, key), v)?;
+                    self.track_growth(base + map as usize)?;
                 }
 
                 Instr::NewCell { dst, src } => {
                     let v = reg!(base, src).clone();
-                    reg!(base, dst) = Value::Cell(Rc::new(std::cell::RefCell::new(v)));
+                    reg!(base, dst) = Value::Cell(Rc::new(Contents::new(v)));
+                    self.track_slot(base + dst as usize)?;
                 }
                 Instr::CellGet { dst, cell } => {
                     let v = match &reg!(base, cell) {
                         Value::Cell(c) => c.borrow().clone(),
-                        other => {
-                            return Err(self.fault(format!(
-                                "type confusion: cell read on {}",
-                                other.kind_name()
-                            )));
-                        }
+                        other => return self.confused_op("cell read", other),
                     };
                     reg!(base, dst) = v;
                 }
@@ -1095,48 +1079,13 @@ impl Vm {
                     let v = reg!(base, src).clone();
                     match &reg!(base, cell) {
                         Value::Cell(c) => *c.borrow_mut() = v,
-                        other => {
-                            return Err(self.fault(format!(
-                                "type confusion: cell write on {}",
-                                other.kind_name()
-                            )));
-                        }
+                        other => return self.confused_op("cell write", other),
                     }
                 }
                 Instr::MakeClosure { dst, proto } => {
-                    let cap_srcs = self.units[self.cur_unit].unit.protos[proto as usize]
-                        .captures
-                        .clone();
-                    let mut captures = Vec::with_capacity(cap_srcs.len());
-                    for src in cap_srcs {
-                        match src {
-                            wscript_core::bytecode::CaptureSrc::Reg(r) => match &reg!(base, r) {
-                                Value::Cell(c) => captures.push(c.clone()),
-                                other => {
-                                    return Err(self.fault(format!(
-                                        "type confusion: capture of non-cell {}",
-                                        other.kind_name()
-                                    )));
-                                }
-                            },
-                            wscript_core::bytecode::CaptureSrc::Capture(i) => {
-                                let frame = self.frames.last().unwrap();
-                                match &frame.closure {
-                                    Some(c) => captures.push(c.captures[i as usize].clone()),
-                                    None => {
-                                        return Err(
-                                            self.fault("type confusion: capture outside closure")
-                                        );
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    reg!(base, dst) = Value::Closure(Rc::new(Closure {
-                        unit: self.units[self.cur_unit].unit.id,
-                        proto,
-                        captures,
-                    }));
+                    let closure = self.make_closure(base, proto)?;
+                    reg!(base, dst) = closure;
+                    self.track_slot(base + dst as usize)?;
                 }
                 Instr::LoadCapture { dst, slot } => {
                     let frame = self.frames.last().unwrap();
@@ -1156,6 +1105,7 @@ impl Vm {
                         vtable: vt,
                         inner,
                     }));
+                    self.track_slot(base + dst as usize)?;
                 }
 
                 Instr::Fault { code } => {
@@ -1169,6 +1119,142 @@ impl Vm {
                 }
             }
         }
+    }
+
+    // ----------------------------------------------- instruction bodies
+    //
+    // The larger arms of the dispatch loop. Without optimization each local
+    // and each temporary of an arm has its own place in the native frame of
+    // `execute_impl`, and a nested loop holds that frame for each level. As
+    // methods they use native stack only while they run.
+
+    fn call_host(&mut self, h: u32, args_at: usize, nargs: u16) -> Result<Value, RuntimeError> {
+        let args = self.window(args_at, nargs as usize);
+        let imp = self.host_fns[h as usize].clone();
+        let mut ctx = VmHostCtx { vm: self };
+        match imp.call(&mut ctx, args) {
+            Ok(v) => Ok(v),
+            Err(e) => Err(self.host_fault(e)),
+        }
+    }
+
+    /// Copy `n` values from the register stack, from absolute index `at`.
+    fn window(&self, at: usize, n: usize) -> Vec<Value> {
+        self.stack[at..at + n].to_vec()
+    }
+
+    fn new_map(&self, at: usize, n: usize) -> Result<Value, RuntimeError> {
+        let mut map = std::collections::BTreeMap::new();
+        for i in 0..n {
+            let key = self.as_key(&self.stack[at + i * 2])?;
+            map.insert(key, self.stack[at + i * 2 + 1].clone());
+        }
+        Ok(Value::new_map(map))
+    }
+
+    fn get_field(&self, obj: &Value, idx: usize) -> Result<Value, RuntimeError> {
+        let v = match obj {
+            Value::Struct(s) => s.fields.borrow().get(idx).cloned(),
+            Value::Enum(e) => e.fields.borrow().get(idx).cloned(),
+            other => return self.confused_op("field access", other),
+        };
+        v.ok_or_else(|| self.fault("field index out of range"))
+    }
+
+    fn set_field(&self, obj: &Value, idx: usize, v: Value) -> Result<(), RuntimeError> {
+        let fields = match obj {
+            Value::Struct(s) => &s.fields,
+            Value::Enum(e) => &e.fields,
+            other => return self.confused_op("field write", other),
+        };
+        match fields.borrow_mut().get_mut(idx) {
+            Some(slot) => {
+                *slot = v;
+                Ok(())
+            }
+            None => Err(self.fault("field index out of range")),
+        }
+    }
+
+    fn list_index_get(&self, list: &Value, i: i64) -> Result<Value, RuntimeError> {
+        let Value::List(items) = list else {
+            return self.confused_op("list index", list);
+        };
+        let items = items.borrow();
+        match usize::try_from(i).ok().and_then(|i| items.get(i)) {
+            Some(v) => Ok(v.clone()),
+            None => Err(self.fault(format!(
+                "list index {i} out of bounds (len {})",
+                items.len()
+            ))),
+        }
+    }
+
+    fn list_index_set(&self, list: &Value, i: i64, v: Value) -> Result<(), RuntimeError> {
+        let Value::List(items) = list else {
+            return self.confused_op("list index", list);
+        };
+        let mut items = items.borrow_mut();
+        let len = items.len();
+        match usize::try_from(i).ok().and_then(|i| items.get_mut(i)) {
+            Some(slot) => {
+                *slot = v;
+                Ok(())
+            }
+            None => Err(self.fault(format!("list index {i} out of bounds (len {len})"))),
+        }
+    }
+
+    fn map_index_get(&self, map: &Value, k: &Value) -> Result<Value, RuntimeError> {
+        let key = self.as_key(k)?;
+        let v = match map {
+            Value::Map(entries) => entries.borrow().get(&key).cloned(),
+            other => return self.confused_op("map index", other),
+        };
+        v.ok_or_else(|| {
+            let ks = k.display(&self.units[self.cur_unit].unit.defs);
+            self.fault(format!("missing map key: {ks} (use .get() for an Option)"))
+        })
+    }
+
+    fn map_index_set(&self, map: &Value, k: &Value, v: Value) -> Result<(), RuntimeError> {
+        let key = self.as_key(k)?;
+        match map {
+            Value::Map(entries) => {
+                entries.borrow_mut().insert(key, v);
+                Ok(())
+            }
+            other => self.confused_op("map index", other),
+        }
+    }
+
+    fn make_closure(&self, base: usize, proto: u32) -> Result<Value, RuntimeError> {
+        use wscript_core::bytecode::CaptureSrc;
+        let unit = &self.units[self.cur_unit].unit;
+        let cap_srcs = &unit.protos[proto as usize].captures;
+        let mut captures = Vec::with_capacity(cap_srcs.len());
+        for src in cap_srcs {
+            match *src {
+                CaptureSrc::Reg(r) => match &self.stack[base + r as usize] {
+                    Value::Cell(c) => captures.push(c.clone()),
+                    other => {
+                        return Err(self.fault(format!(
+                            "type confusion: capture of non-cell {}",
+                            other.kind_name()
+                        )));
+                    }
+                },
+                CaptureSrc::Capture(i) => match &self.frames.last().unwrap().closure {
+                    Some(c) => captures.push(c.captures[i as usize].clone()),
+                    None => return Err(self.fault("type confusion: capture outside closure")),
+                },
+            }
+        }
+        Ok(Value::Closure(Rc::new(Closure {
+            unit: unit.id,
+            proto,
+            captures,
+        })))
     }
 
     fn host_fault(&self, e: HostError) -> RuntimeError {
@@ -1199,6 +1285,13 @@ impl Vm {
     }
 }
 
+fn concat_str(a: &str, b: &str) -> Value {
+    let mut s = String::with_capacity(a.len() + b.len());
+    s.push_str(a);
+    s.push_str(b);
+    Value::Str(Rc::from(s.as_str()))
+}
+
 // ------------------------------------------------------- control transfer
 
 /// Control transfer for one running dispatch loop: the only thing that
@@ -1207,8 +1300,9 @@ impl Vm {
 /// — and so the only thing that charges fuel for the instructions it
 /// moved past.
 ///
-/// Fuel is 1 instruction = 1 fuel, exact, but *charged* a straight-line
-/// block at a time: `block_start` marks the pc where the current uncharged
+/// Fuel is 1 instruction = 1 fuel, exact (a string concatenation also pays
+/// for the bytes it copies, see [`charge_copy`](Transfer::charge_copy)),
+/// but *charged* a straight-line block at a time: `block_start` marks the pc where the current uncharged
 /// run began, and each transfer pays for the run that ends at it before
 /// starting the next one. Straight-line dispatch therefore carries no fuel
 /// overhead at all, and unmetered dispatch (`METERED = false`, a separate
@@ -1263,6 +1357,20 @@ impl<const METERED: bool> Transfer<METERED> {
         if METERED {
             let ran = (vm.frames.last().unwrap().pc - self.block_start) as u64;
             let Some(rest) = self.fuel.checked_sub(ran) else {
+                self.fuel = 0;
+                return Err(vm.fault("fuel exhausted"));
+            };
+            self.fuel = rest;
+        }
+        Ok(())
+    }
+
+    /// Pay for `n` bytes that the current instruction is about to copy, on
+    /// top of the instruction itself. The block goes on: this is not a
+    /// transfer.
+    fn charge_copy(&mut self, vm: &Vm, n: usize) -> Result<(), RuntimeError> {
+        if METERED {
+            let Some(rest) = self.fuel.checked_sub(n as u64) else {
                 self.fuel = 0;
                 return Err(vm.fault("fuel exhausted"));
             };

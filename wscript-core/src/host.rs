@@ -111,7 +111,7 @@ where
 /// Script values can be cyclic or arbitrarily deep, and a conversion
 /// recurses natively, so without a limit it would overflow the stack. The
 /// limit is higher than [`MAX_VALUE_DEPTH`](crate::value::MAX_VALUE_DEPTH)
-/// because every document that the std parsers accept has to convert: 128
+/// because the deepest JSON and XML that std parses has to convert: 128
 /// nested XML elements with repeated names take four levels each.
 /// At the limit a debug build needs about 1.2 MiB of stack for
 /// `json::Value`, so it fits in the 2 MiB of a Rust thread. Types with many

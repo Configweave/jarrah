@@ -133,7 +133,7 @@ impl Damageable for Point {
   - enum destructuring (all three variant kinds), struct destructuring
   - or-patterns (`A | B`), guards (`pat if cond`)
 - `if let pat = expr { ... } else { ... }` and `let pat = expr else { ... }` (else block must diverge).
-- **Deferred past v1:** range patterns, `@` bindings. Nested patterns should work, but exhaustiveness analysis is only *guaranteed* to one level of nesting in v1 — deeper nesting may conservatively require `_`. Flag this in diagnostics rather than silently miscounting. This is a known risk area; budget time for it.
+- **Deferred past v1:** range patterns, `@` bindings. Nested patterns should work, but exhaustiveness analysis is only *guaranteed* to one level of nesting in v1 — deeper nesting may conservatively require `_`. A match whose analysis reaches the compiler's step limit also requires a catch-all arm (`E0281`). Flag this in diagnostics rather than silently miscounting. This is a known risk area; budget time for it.
 
 ### 3.5 Error handling
 
@@ -197,6 +197,7 @@ remain future stages; the rest of this section records the v1 stance.)*
 - **Pure reference counting. Cycles leak. This is accepted and documented.**
 - `weak[T]` in the language (create via `weak(x)`, read via `.upgrade() -> Option[T]`) for back-references in cyclic structures.
 - No cycle collector in v1 or planned. A debug-mode leak/cycle detector is a *possible* future CLI tool, not a runtime feature.
+- Releasing a value does not recurse once per nesting level: past a fixed depth the VM uses a work list, so a deeply nested value cannot overflow the native stack when it is dropped.
 
 ### 4.3 Threading
 
@@ -221,7 +222,8 @@ remain future stages; the rest of this section records the v1 stance.)*
 - Call convention supports host calls and script calls uniformly; `ScriptFn` handles (§6.4) resolve to a function index once.
 - Values: a `Value` enum with inline primitives and Rc payloads for reference types. NaN-boxing is an *optional* optimization — do not start there; start with a plain enum and benchmark later.
 - Bytecode format is **internal and unstable** in v1 (no serialization guarantee). Design the instruction set in its own module with docs, since it will be revisited.
-- Optional deterministic **fuel metering**: `Vm::set_fuel(Some(n))` budgets execution at 1 fuel per dispatched instruction; exhaustion is an ordinary trappable fault ("fuel exhausted"). Unset (default) execution is unmetered.
+- Optional deterministic **fuel metering**: `Vm::set_fuel(Some(n))` budgets execution at 1 fuel per dispatched instruction, plus 1 for each byte or element that an operator or a builtin copies; exhaustion is an ordinary trappable fault ("fuel exhausted"). Unset (default) execution is unmetered.
+- Optional **memory limit**: `VmConfig::memory_limit` limits the bytes that live script values take; passing it is an ordinary trappable fault ("memory limit exceeded"). Unset by default.
 
 ---
 
