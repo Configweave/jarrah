@@ -22,6 +22,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use wscript_core::bytecode::{CallTarget, CompiledUnit, FaultCode, Instr};
+use wscript_core::contents::Contents;
 use wscript_core::host::{HostCallable, HostCtx, HostError};
 use wscript_core::registry::{Fingerprint, Registry};
 use wscript_core::value::{Closure, DynObj, Key, Value};
@@ -1077,7 +1078,7 @@ impl Vm {
 
                 Instr::NewCell { dst, src } => {
                     let v = reg!(base, src).clone();
-                    reg!(base, dst) = Value::Cell(Rc::new(std::cell::RefCell::new(v)));
+                    reg!(base, dst) = Value::Cell(Rc::new(Contents::new(v)));
                 }
                 Instr::CellGet { dst, cell } => {
                     let v = match &reg!(base, cell) {

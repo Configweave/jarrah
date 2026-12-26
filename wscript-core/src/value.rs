@@ -8,9 +8,11 @@ use std::any::Any;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::fmt;
+use std::mem;
 use std::rc::{Rc, Weak};
 
 use crate::bytecode::Const;
+use crate::contents::{Contents, release};
 use crate::defs::{DefId, DefKind, DefTable, VariantKind};
 
 /// Maximum structural nesting depth for the recursive value operations
@@ -51,10 +53,10 @@ pub enum Value {
     Char(char),
     /// Immutable string; `Rc` makes clones cheap (PRD §3.2).
     Str(Rc<str>),
-    List(Rc<RefCell<Vec<Value>>>),
+    List(Rc<Contents<Vec<Value>>>),
     /// Ordered map for deterministic iteration. Key types are restricted by
     /// the checker to `int`, `bool`, `char`, `string`.
-    Map(Rc<RefCell<BTreeMap<Key, Value>>>),
+    Map(Rc<Contents<BTreeMap<Key, Value>>>),
     Struct(Rc<StructInstance>),
     Enum(Rc<EnumInstance>),
     Closure(Rc<Closure>),
@@ -66,7 +68,7 @@ pub enum Value {
     WeakRef(WeakValue),
     /// Internal: a mutable box for closure-captured locals. Never observable
     /// as a script type; only `CellGet`/`CellSet`/`MakeClosure` touch it.
-    Cell(Rc<RefCell<Value>>),
+    Cell(Rc<Contents<Value>>),
 }
 
 /// Map key — the hashable/orderable subset of values.
@@ -102,14 +104,14 @@ impl Key {
 #[derive(Debug)]
 pub struct StructInstance {
     pub def: DefId,
-    pub fields: RefCell<Vec<Value>>,
+    pub fields: Contents<Vec<Value>>,
 }
 
 #[derive(Debug)]
 pub struct EnumInstance {
     pub def: DefId,
     pub tag: u32,
-    pub fields: RefCell<Vec<Value>>,
+    pub fields: Contents<Vec<Value>>,
 }
 
 #[derive(Debug)]
@@ -120,7 +122,7 @@ pub struct Closure {
     /// function.
     pub unit: u64,
     pub proto: u32,
-    pub captures: Vec<Rc<RefCell<Value>>>,
+    pub captures: Vec<Rc<Contents<Value>>>,
 }
 
 /// A live host value held by handle. Borrow conflicts at the host boundary
@@ -129,6 +131,13 @@ pub struct Closure {
 pub struct OpaqueCell {
     pub def: DefId,
     pub cell: RefCell<Box<dyn Any>>,
+}
+
+/// A host value can hold script values.
+impl Drop for OpaqueCell {
+    fn drop(&mut self) {
+        release(mem::replace(self.cell.get_mut(), Box::new(())));
+    }
 }
 
 impl fmt::Debug for OpaqueCell {
@@ -145,11 +154,17 @@ pub struct DynObj {
     pub inner: Value,
 }
 
+impl Drop for DynObj {
+    fn drop(&mut self) {
+        release(mem::replace(&mut self.inner, Value::Unit));
+    }
+}
+
 /// The weak counterpart of each reference-type payload.
 #[derive(Debug, Clone)]
 pub enum WeakValue {
-    List(Weak<RefCell<Vec<Value>>>),
-    Map(Weak<RefCell<BTreeMap<Key, Value>>>),
+    List(Weak<Contents<Vec<Value>>>),
+    Map(Weak<Contents<BTreeMap<Key, Value>>>),
     Struct(Weak<StructInstance>),
     Enum(Weak<EnumInstance>),
     Closure(Weak<Closure>),
@@ -186,7 +201,7 @@ impl Value {
     pub fn new_struct(def: DefId, fields: Vec<Value>) -> Value {
         Value::Struct(Rc::new(StructInstance {
             def,
-            fields: RefCell::new(fields),
+            fields: Contents::new(fields),
         }))
     }
 
@@ -194,16 +209,16 @@ impl Value {
         Value::Enum(Rc::new(EnumInstance {
             def,
             tag,
-            fields: RefCell::new(fields),
+            fields: Contents::new(fields),
         }))
     }
 
     pub fn new_list(items: Vec<Value>) -> Value {
-        Value::List(Rc::new(RefCell::new(items)))
+        Value::List(Rc::new(Contents::new(items)))
     }
 
     pub fn new_map(entries: BTreeMap<Key, Value>) -> Value {
-        Value::Map(Rc::new(RefCell::new(entries)))
+        Value::Map(Rc::new(Contents::new(entries)))
     }
 
     /// `weak(x)`: downgrade. Returns `None` for non-reference values (the
