@@ -58,6 +58,20 @@ pub struct ResolvedSource {
 /// the display path of the importing file.
 pub trait SourceResolver: Sync {
     fn resolve(&self, from: &str, spec: ImportSpec) -> Result<ResolvedSource, String>;
+
+    /// [`resolve`](Self::resolve), with the path of the entry file of the
+    /// program. The compiler calls this one. Implement it for a rule that
+    /// depends on the entry file, and forward it in a resolver that wraps
+    /// another one. The default ignores `entry`.
+    fn resolve_in(
+        &self,
+        entry: &str,
+        from: &str,
+        spec: ImportSpec,
+    ) -> Result<ResolvedSource, String> {
+        let _ = entry;
+        self.resolve(from, spec)
+    }
 }
 
 /// A resolver that refuses every import — plain `compile()` uses it, so
@@ -116,6 +130,7 @@ fn load_imports(
     resolver: &dyn SourceResolver,
     registry: &Registry,
 ) {
+    let entry = files[0].display.clone();
     let mut i = 0;
     while i < files.len() {
         let imports: Vec<(String, Option<String>, wscript_core::Span)> = files[i]
@@ -138,7 +153,7 @@ fn load_imports(
                 Some(p) => ImportSpec::Path(p),
                 None => ImportSpec::Name(&module_name),
             };
-            let resolved = match resolver.resolve(&from, spec) {
+            let resolved = match resolver.resolve_in(&entry, &from, spec) {
                 Ok(r) => r,
                 Err(msg) => {
                     if is_path {
@@ -207,7 +222,7 @@ struct LoadedFile {
 /// Compile a script that may import other script files (`use helpers` /
 /// `use "./sub/x.wscript" as x`). The whole import graph is compiled
 /// into ONE merged unit: spans live in a global address space described
-/// by `unit.source_map`, and the VM stays single-unit. Cycles between
+/// by `unit.source_map`, and no call leaves the unit. Cycles between
 /// files are allowed (no top-level statements ⇒ no initialization
 /// order); only the ENTRY file's fns are exported to the host.
 pub fn compile_entry(
@@ -275,12 +290,13 @@ pub fn compile_entry(
             });
         }
         let asts: Vec<&ast::SourceFile> = files.iter().map(|f| &f.parse.file).collect();
-        let (mut unit, ices) = emit::emit_files(&asts, &checked);
-        // A node the checker should have resolved but did not. The script
-        // is fine; the compiler is not. Surfaced as a diagnostic so an
-        // embedder gets an error rather than a wrong program.
-        if !ices.is_empty() {
-            diags.extend(ices);
+        let (mut unit, emit_diags) = emit::emit_files(&asts, &checked);
+        // Either a function too large for the bytecode format, or a node
+        // the checker should have resolved but did not. In the second case
+        // the script is fine and the compiler is not. Both are diagnostics,
+        // so an embedder gets an error rather than a wrong program.
+        if !emit_diags.is_empty() {
+            diags.extend(emit_diags);
             return Err(CompileFailure {
                 diags,
                 sources: files.into_iter().map(|f| (f.display, f.src)).collect(),
@@ -288,6 +304,7 @@ pub fn compile_entry(
             });
         }
         unit.source_map = source_map;
+        unit.registry = registry.fingerprint();
         Ok(Compiled {
             unit,
             warnings: diags,

@@ -38,7 +38,7 @@ Two things depend on it, neither of them local to the checker:
    identity function (`wscript-compiler/src/emit/code.rs`):
 
    ```rust
-   fn local(&self, local: LocalId) -> Reg { Reg(local as u16) }
+   fn local(&self, local: LocalId) -> Reg { Reg(operand(local as usize)) }
    ```
 
    There is no mapping layer. A `LocalId` *is* a register index in the frame
@@ -60,6 +60,9 @@ concern, and no benchmark has flagged it.
 
 - Frames are sized by total locals. `n_regs` (`FnProto`) grows with the number of
   bindings in a function, not with peak liveness.
+- A function whose locals, capture cells and scratch registers together exceed
+  65,535 does not fit a 16-bit operand. The emitter counts registers in `usize`
+  and refuses such a function with `E0280`.
 - Any future attempt to reuse slots must first replace `captured:
   HashSet<LocalId>` with something that distinguishes bindings, and introduce a
   real local→register mapping in the emitter. Both are in scope for a

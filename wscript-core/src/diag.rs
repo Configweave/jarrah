@@ -207,7 +207,9 @@ pub static CODES: &[RegisteredCode] = &[
         "the nesting backstop needs thousands of generated tokens to trip; as a \
          fixture that is 10 KB of punctuation. Covered by \
          `diags.rs::pathological_nesting_errors_instead_of_overflowing`, which \
-         generates both the parser's and the checker's depth limits.",
+         generates the parser's and the checker's depth limits, and by \
+         `diags.rs::nested_interpolation_errors_instead_of_overflowing` for \
+         the lexer's.",
     ),
     // ----------------------------------------------------- resolution
     covered(
@@ -425,6 +427,16 @@ pub static CODES: &[RegisteredCode] = &[
     covered(
         "E0271",
         "regenerate the interface with Context::write_interface",
+    ),
+    // --------------------------------------------------------- limits
+    exempt(
+        "E0280",
+        "split the function into smaller functions; every local, and every \
+         element of a list or map literal, takes a register, so build large \
+         data in a loop or in parts",
+        "the limits are at 65,535, so a fixture would be 100 KB or more of \
+         repeated text. Covered by `wscript/tests/limits.rs`, which generates \
+         the largest program that fits and one above it.",
     ),
     // ------------------------------------------------------- internal
     exempt(

@@ -1,4 +1,4 @@
-//! Checker positive cases (PRD §11), plus the two assertions that fixtures
+//! Checker positive cases (PRD §11), plus the assertions that fixtures
 //! cannot express.
 //!
 //! The negative cases live in `tests/fixtures/diags/` and are asserted by
@@ -10,6 +10,7 @@
 //! - `pathological_nesting_errors_instead_of_overflowing`, whose sources are
 //!   generated (5,000 nested parens); as fixtures they would be 10 KB of
 //!   punctuation.
+//! - `nested_interpolation_errors_instead_of_overflowing`, for the same reason.
 //! - `units_are_zero_cost`, a differential *bytecode* assertion, not a
 //!   diagnostic one.
 
@@ -215,6 +216,29 @@ fn pathological_nesting_errors_instead_of_overflowing() {
         ")".repeat(80)
     ));
     ok(&format!("fn main() {{ let x = 1{}; }}", " + 1".repeat(150)));
+}
+
+/// Nested interpolation recurses in the lexer, before the parser's budget
+/// applies.
+#[test]
+fn nested_interpolation_errors_instead_of_overflowing() {
+    let nested = |n: usize| {
+        format!(
+            "fn main() {{ let s = {}1{}; }}",
+            "\"{".repeat(n),
+            "}\"".repeat(n)
+        )
+    };
+    // One error, whichever pass notices: 100 levels pass the lexer and trip
+    // the parser, 101 trip both.
+    for n in [100, 101, 48_000] {
+        assert_eq!(codes(&nested(n)), ["E0114"], "{n} levels");
+    }
+    // Unclosed, as it is while someone types it.
+    let open = format!("fn main() {{ let s = {}", "\"{".repeat(48_000));
+    assert_eq!(codes(&open), ["E0114"]);
+    // Sane nesting still compiles.
+    ok(&nested(80));
 }
 
 // ------------------------------------------------------------ unit families
