@@ -156,7 +156,7 @@ term script_closure {
 
 term fuel {
   term       = "fuel (execution budget)"
-  definition = "An optional per-Vm instruction budget: `vm.set_fuel(Some(n))` charges 1 fuel per dispatched instruction and faults trappably with \"fuel exhausted\" when dry. Deterministic (counts instructions, not time); `set_fuel(None)` runs unmetered."
+  definition = "An optional per-Vm execution budget: `vm.set_fuel(Some(n))` charges 1 fuel per dispatched instruction and 1 per copied byte or element, and faults trappably with \"fuel exhausted\" when dry. Deterministic (counts work, not time); `set_fuel(None)` runs unmetered."
   aliases    = ["execution budget"]
   audience   = :both
 }

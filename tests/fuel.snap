@@ -1,7 +1,8 @@
-# Fuel charged by every case in the corpus, in dispatched instructions
-# (PRD §5.2) — the metered dispatch loop charges a straight-line block at
-# a time, so a number is an instruction count, not a count of the points
-# where fuel was taken.
+# Fuel charged by every case in the corpus: dispatched instructions, plus
+# 1 for each value that a structural operation visits and for each byte or
+# element that an operator or a builtin copies (PRD §5.2). The metered
+# dispatch loop charges a straight-line block at a time, so a number is not
+# a count of the points where fuel was taken.
 #
 # Regenerate with `just fuel-regen`, then read the diff. A number moving is
 # a behavioural change, not a detail: a host with a per-tick budget sees it
@@ -18,22 +19,22 @@
 #   compile-error  never ran (an `_err` fixture); its snapshot is the
 #                  diagnostic one
 
-ergo_assoc_fns 69 ok
+ergo_assoc_fns 125 ok
 ergo_assoc_fns_err - compile-error
-ergo_compound_assign 122 ok
+ergo_compound_assign 158 ok
 ergo_fmt_spec_err - compile-error
-ergo_fmt_specs 68 ok
-eval_order_assign 466 ok
-eval_order_operands 494 ok
-lang_generics 271 ok
+ergo_fmt_specs 317 ok
+eval_order_assign 1515 ok
+eval_order_operands 1396 ok
+lang_generics 417 ok
 lang_generics_err - compile-error
 lang_generics_err2 - compile-error
-lang_interpolation 113 ok
+lang_interpolation 526 ok
 lang_interpolation_err - compile-error
 lang_interpolation_err2 - compile-error
 lang_option_expect_fault 5 fault
-lang_result_expect_fault 7 fault
-lang_units 203 ok
+lang_result_expect_fault 24 fault
+lang_units 399 ok
 lang_units_err - compile-error
 lang_units_err2 - compile-error
 lang_units_err3 - compile-error
@@ -42,40 +43,40 @@ m1_arithmetic 39 ok
 m1_control_flow 204 ok
 m1_fault_div_zero 0 fault
 m1_fault_stacktrace 8 fault
-m1_functions 50 ok
-m1_newlines 31 ok
-m1_strings 15 ok
+m1_functions 54 ok
+m1_newlines 44 ok
+m1_strings 37 ok
 m2_closures 73 ok
-m2_containers 106 ok
-m2_enums_match 103 ok
+m2_containers 148 ok
+m2_enums_match 149 ok
 m2_exhaustiveness - compile-error
-m2_for_loops 453 ok
-m2_inclusive_range 78 ok
-m2_option_result 251 ok
-m2_strings 46 ok
+m2_for_loops 509 ok
+m2_inclusive_range 82 ok
+m2_option_result 302 ok
+m2_strings 81 ok
 m2_structs 60 ok
 m3_cycle_eq_fault 217 fault
-m3_cycle_identity_ok 32 ok
+m3_cycle_identity_ok 37 ok
 m3_cycle_print_clone_fault 209 fault
 m3_derives 73 ok
-m3_operators 109 ok
-m3_rc_semantics 110 ok
-m3_traits 75 ok
-m5_fs 79 ok
-m5_fs_metadata 90 ok
-m5_json 56 ok
+m3_operators 155 ok
+m3_rc_semantics 125 ok
+m3_traits 107 ok
+m5_fs 123 ok
+m5_fs_metadata 176 ok
+m5_json 88 ok
 m5_math 53 ok
-m5_process 32 ok
-m5_process_exit 5 exit
-m5_regex 92 ok
+m5_process 93 ok
+m5_process_exit 11 exit
+m5_regex 138 ok
 m5_regex_fault 3 fault
-m5_time 29 ok
-m5_toml_xml 114 ok
+m5_time 69 ok
+m5_toml_xml 344 ok
 multifile_derive_span_err - compile-error
-multifile_shared_names 21 ok
+multifile_shared_names 61 ok
 std_combinators_err - compile-error
-std_list_combinators 357 ok
-std_map_combinators 90 ok
+std_list_combinators 498 ok
+std_map_combinators 155 ok
 #
 # Host re-entry: a host function calling back into the VM through a
 # ScriptClosure, which no corpus script can reach — the stdlib registers no
