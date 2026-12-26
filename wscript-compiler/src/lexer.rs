@@ -402,10 +402,12 @@ impl<'s> Lexer<'s> {
         }
         self.hole_depth -= 1;
         let mut toks = self.tokens.split_off(mark);
-        let end = self.pos as u32;
+        // At the closing `}`, or where a hole without one stops.
+        let closed = self.bytes[self.pos - 1] == b'}';
+        let end = (self.pos - usize::from(closed)) as u32;
         toks.push(Token {
             kind: TokenKind::Eof,
-            span: Span::new(end.saturating_sub(1), end.saturating_sub(1)),
+            span: Span::new(end, end),
         });
         toks
     }
@@ -764,6 +766,20 @@ mod tests {
             for t in lex(src).tokens {
                 assert!(src.is_char_boundary(t.span.lo as usize), "{src:?}: {t:?}");
             }
+        }
+    }
+
+    #[test]
+    fn an_unterminated_hole_ends_on_a_character() {
+        for (src, end) in [("\"{é", 4), ("\"{é\n", 4), ("\"{é}\"", 4)] {
+            let token = lex(src).tokens.remove(0);
+            let TokenKind::StrInterp(parts) = token.kind else {
+                panic!("{src:?}: {token:?}");
+            };
+            let Some(StrPart::Hole(hole)) = parts.last() else {
+                panic!("{src:?}: {parts:?}");
+            };
+            assert_eq!(hole.last().unwrap().span, Span::new(end, end), "{src:?}");
         }
     }
 

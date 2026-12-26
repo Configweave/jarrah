@@ -2242,7 +2242,16 @@ impl<'a> Checker<'a> {
                         self.check_lit_fields_poison(fields);
                         return Type::Error;
                     }
-                    DefKind::Trait(_) => {
+                    DefKind::Trait(t) => {
+                        let name = t.name.clone();
+                        self.error_help(
+                            "E0246",
+                            e.span,
+                            format!("`{name}` is a trait, not a struct"),
+                            format!(
+                                "construct a type that has an `impl {name} for ...` block"
+                            ),
+                        );
                         self.check_lit_fields_poison(fields);
                         return Type::Error;
                     }
