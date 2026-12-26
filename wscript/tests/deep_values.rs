@@ -404,7 +404,9 @@ impl Eq for Same {
 fn equals(n: int, v: Value) -> int {
     let a = Same { n: n, v: v }
     let b = Same { n: n, v: v }
-    if a == b { 1 } else { 0 }
+    // In a list: `a == b` is a plain call of the impl, not a nested one.
+    let equal = [a] == [b]
+    if equal { 1 } else { 0 }
 }
 "#;
 
