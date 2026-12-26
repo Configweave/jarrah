@@ -338,6 +338,11 @@ impl Vm {
     /// One-shot typed call (PRD §6.4): converts arguments, checks the
     /// script function's signature at the boundary, runs, converts the
     /// result.
+    ///
+    /// `unit` must come from the `Context` of this `Vm`, or from one with
+    /// the same registrations in the same order (this `Vm` may have more
+    /// after them); any other unit is an [`Error::Runtime`]. Function values may go from one unit to another
+    /// on the same `Vm`: each runs in the unit that made it.
     pub fn call_unit<A: IntoArgs, R: FromValue>(
         &mut self,
         unit: &CompiledUnit,
