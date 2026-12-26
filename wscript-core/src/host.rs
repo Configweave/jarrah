@@ -113,7 +113,10 @@ where
 /// limit is higher than [`MAX_VALUE_DEPTH`](crate::value::MAX_VALUE_DEPTH)
 /// because every document that the std parsers accept has to convert: 128
 /// nested XML elements with repeated names take four levels each.
-pub const MAX_CONVERSION_DEPTH: usize = 640;
+/// At the limit a debug build needs about 1.2 MiB of stack for
+/// `json::Value`, so it fits in the 2 MiB of a Rust thread. Types with many
+/// fields need more for each level.
+pub const MAX_CONVERSION_DEPTH: usize = 544;
 
 thread_local! {
     static CONVERSION_DEPTH: Cell<usize> = const { Cell::new(0) };

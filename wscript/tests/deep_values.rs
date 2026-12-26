@@ -309,9 +309,7 @@ fn the_deepest_parsed_documents_convert() {
     assert_eq!(copy, json);
 
     // Two elements of one name on each level: a map and a list for each.
-    let xml = (1..128).fold("<a/>".to_string(), |inner, _| {
-        format!("<a><a/>{inner}</a>")
-    });
+    let xml = (1..128).fold("<a/>".to_string(), |inner, _| format!("<a><a/>{inner}</a>"));
     let copy: String = vm.call(&unit, "xml_copy", (xml.clone(),)).unwrap();
     assert_eq!(copy, xml);
 }
