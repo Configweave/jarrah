@@ -36,8 +36,9 @@ const GATE_SEED: u64 = 1;
 /// The end of the run in `just ci::check`, whichever comes first.
 const GATE_CASES: u64 = 10_000;
 const GATE_TIME: Duration = Duration::from_secs(12);
-/// A case takes milliseconds. One that takes this long does not end.
-const STUCK: Duration = Duration::from_secs(60);
+/// A case takes milliseconds. One that takes this long does not end, and it
+/// can fill the memory of the machine while the test waits.
+const STUCK: Duration = Duration::from_secs(10);
 /// Inputs are cut here, so that a slow case is slow for its shape.
 const MAX_INPUT: usize = 32 * 1024;
 /// How many tries [`shorten`] has for one failure.
