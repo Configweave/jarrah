@@ -142,16 +142,12 @@ impl<'w> Renderer<'w> {
                     .write((path.as_str(), Source::from(source.as_str())), &mut self.w);
             }
             None => {
-                let _ = writeln!(self.w, "error: {e}");
+                let _ = writeln!(self.w, "error: runtime error: {}", e.message);
             }
         }
-        if e.trace.is_empty() {
-            return;
-        }
-        let _ = writeln!(self.w, "stack trace (most recent call first):");
-        let name_width = e.trace.iter().map(|f| f.function.len()).max().unwrap_or(0);
-        for f in &e.trace {
-            let loc = match f.span.and_then(|s| file_idx(map, s.lo).map(|fi| (s, fi))) {
+        self.render_trace(e, |f| {
+            let location = f.span.and_then(|s| file_idx(map, s.lo).map(|fi| (s, fi)));
+            match location {
                 Some((span, fi)) => {
                     let base = map.files[fi].base;
                     let (path, source) = &sources[fi];
@@ -159,9 +155,8 @@ impl<'w> Renderer<'w> {
                     format!("{path}:{line}:{col}")
                 }
                 None => "<unknown location>".to_string(),
-            };
-            let _ = writeln!(self.w, "  at {:<name_width$}  {}", f.function, loc);
-        }
+            }
+        });
     }
 
     pub fn render_runtime(&mut self, path: &str, source: &str, e: &RuntimeError) {
@@ -181,32 +176,28 @@ impl<'w> Renderer<'w> {
                     .write((path, Source::from(source)), &mut self.w);
             }
             None => {
-                let _ = writeln!(self.w, "error: {e}");
+                let _ = writeln!(self.w, "error: runtime error: {}", e.message);
             }
         }
-        self.render_trace(path, source, e);
+        self.render_trace(e, |frame| match frame.span {
+            Some(span) => {
+                let (line, col) = line_col(source, span.lo as usize);
+                format!("{path}:{line}:{col}")
+            }
+            None => "<unknown location>".to_string(),
+        });
     }
 
     /// Print the script-level stack trace, one frame per line with its
     /// `file:line:col`. Innermost frame first. Deep traces are elided in
     /// the middle to keep output readable.
-    fn render_trace(&mut self, path: &str, source: &str, e: &RuntimeError) {
+    fn render_trace(&mut self, e: &RuntimeError, loc: impl Fn(&wscript::TraceFrame) -> String) {
         if e.trace.is_empty() {
             return;
         }
 
         /// How many head/tail frames to keep when eliding a deep trace.
         const EDGE: usize = 10;
-
-        let loc = |frame: &wscript::TraceFrame| -> String {
-            match frame.span {
-                Some(span) => {
-                    let (line, col) = line_col(source, span.lo as usize);
-                    format!("{path}:{line}:{col}")
-                }
-                None => "<unknown location>".to_string(),
-            }
-        };
 
         // Decide which frames to show, and pad function names within that
         // set.
@@ -343,6 +334,30 @@ mod tests {
                 })
                 .collect(),
         }
+    }
+
+    #[test]
+    fn multi_file_trace_keeps_both_ends() {
+        let error = RuntimeError {
+            message: "fault".into(),
+            span: None,
+            trace: (0..100)
+                .map(|i| wscript::TraceFrame {
+                    function: format!("f{i}"),
+                    span: Some(Span::new(i % 2 * 10, i % 2 * 10 + 1)),
+                })
+                .collect(),
+            exit_code: None,
+        };
+        let sources = [("a".into(), "x".into()), ("b".into(), "y".into())];
+        let map = map_of(&[("a", 0, 1), ("b", 10, 1)]);
+        let mut buf = Vec::new();
+        Renderer::plain(&mut buf).render_runtime_multi(&sources, &map, &error);
+        let text = String::from_utf8(buf).unwrap();
+        assert_eq!(text.lines().count(), 23);
+        assert!(text.contains("at f0   a:1:1"));
+        assert!(text.contains("80 frames omitted"));
+        assert!(text.ends_with("at f99  b:1:1\n"));
     }
 
     #[test]
