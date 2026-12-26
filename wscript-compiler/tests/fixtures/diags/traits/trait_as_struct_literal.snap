@@ -1,0 +1,4 @@
+E0246  2:21-2:40
+  `Speak` is a trait, not a struct
+  help: construct a type that has an `impl Speak for ...` block
+

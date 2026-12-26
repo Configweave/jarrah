@@ -561,6 +561,18 @@ impl Parser {
         let (derives, opaque) = self.attributes();
         match self.kind() {
             TokenKind::KwMod if allow_mod => self.mod_decl(doc).map(Item::Mod),
+            TokenKind::KwMod => {
+                // Consumed here: `sync_to_item` stops at a `mod`, so the
+                // caller would come back to this one without an end.
+                let span = self.bump().span;
+                self.error_help(
+                    "E0102",
+                    span,
+                    "a `mod` block cannot contain another `mod` block",
+                    "close the outer block with `}` first; module blocks are not nested",
+                );
+                None
+            }
             TokenKind::KwConst => self.const_decl(doc).map(Item::Const),
             TokenKind::KwUse => {
                 if !derives.is_empty() {

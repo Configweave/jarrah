@@ -27,6 +27,7 @@ ergo_fmt_spec_err - compile-error
 ergo_fmt_specs 321 ok
 eval_order_assign 1515 ok
 eval_order_operands 1396 ok
+lang_diverging_operands 509 ok
 lang_generics 416 ok
 lang_generics_err - compile-error
 lang_generics_err2 - compile-error

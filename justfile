@@ -78,6 +78,11 @@ snap-regen:
 fuel-regen:
 	WSCRIPT_REGEN_FUEL=1 cargo test -p wscript-cli --test fuel_snapshot
 
+# Give random source text to the compiler for SECONDS (`just ci::check` runs a short, fixed part)
+[group('test')]
+fuzz-run seconds='300' seed='2':
+	WSCRIPT_FUZZ_SECONDS={{seconds}} WSCRIPT_FUZZ_SEED={{seed}} cargo test -p wscript-cli --test fuzz -- --nocapture
+
 # Test everything
 [group('test')]
 test: workspace-test

@@ -897,7 +897,11 @@ impl Checker<'_> {
                 self.error_help(code, span, message, help);
                 Type::Error
             }
-            Outcome::Poison => Type::Error,
+            // An operand that never yields a value: neither does this.
+            Outcome::Poison => match self.resolve(lhs_ty) {
+                Type::Never => Type::Never,
+                _ => Type::Error,
+            },
         }
     }
 
