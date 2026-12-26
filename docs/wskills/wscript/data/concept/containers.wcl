@@ -14,6 +14,8 @@ xs.get(99)                         // Option[int] — never faults
 xs.map(|x| x * 2).filter(|x| x > 2).fold(0, |a, x| a + x)
 SRC
     }
+    h3 "Changing a list during a walk"
+    p "A `for` loop over a list reads one element at a time and checks the length again at each step, so a body that changes the list changes the walk: added elements are visited, removed ones are not. `any`, `all`, `find`, `position`, `count`, `contains` and `index_of` do the same when the function that they call (or an `Eq` impl) changes the list. A function that adds an element at each step makes them run without end. The other methods that take a function, such as `map`, `filter`, `fold` and `sort_by`, work on a copy of the list from before the first call."
     h2 "Maps"
     p "A map literal is written `#{ ... }`. Keys are `int`, `bool`, `char` or `string`."
     code "rust" { source = <<'SRC'

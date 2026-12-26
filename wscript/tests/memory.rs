@@ -178,6 +178,31 @@ fn sorting_needs_room_for_its_buffer() {
 }
 
 #[test]
+fn searching_needs_no_room_for_a_copy() {
+    // As above, 2^16 elements in a buffer of exactly that size.
+    let list = (1 << 16) * size_of::<Value>();
+    for (ty, item, search) in [
+        ("int", "i", "contains(-1)"),
+        ("int", "i", "index_of(-1)"),
+        ("int", "i", "any(|x| x < 0)"),
+        ("int", "i", "all(|x| x >= 0)"),
+        ("int", "i", "find(|x| x < 0)"),
+        ("int", "i", "position(|x| x < 0)"),
+        ("int", "i", "count(|x| x > 0)"),
+        ("int", "i", "sum()"),
+        ("float", "0.5", "sum()"),
+    ] {
+        fits(
+            &body(&format!(
+                "let xs: List[{ty}] = []\nfor i in 0..65536 {{ xs.push({item}) }}\n\
+                 let r = xs.{search}"
+            )),
+            list + list / 2,
+        );
+    }
+}
+
+#[test]
 fn the_register_stack_counts() {
     let source = "fn down(n: int) -> int { if n == 0 { 0 } else { 1 + down(n - 1) } }\n\
                   fn main() -> int { down(9000) }";
