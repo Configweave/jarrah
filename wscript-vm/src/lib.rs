@@ -15,6 +15,7 @@
 //! the threat model and may panic.
 
 mod builtins;
+mod memory;
 mod ops;
 
 use std::collections::HashMap;
@@ -76,6 +77,28 @@ pub struct VmConfig {
     /// builds), so this is sized to fit a 2 MiB thread stack with a wide
     /// margin — deeper ping-pong than this is pathological.
     pub reentry_depth: usize,
+    /// The most bytes that the values of scripts may take. `None` (the
+    /// default) is no limit. A script that passes it faults with a trappable
+    /// "memory limit exceeded" [`RuntimeError`], and the `Vm` can be used
+    /// again.
+    ///
+    /// Counted: strings, lists, maps, structs, enums, closures, `dyn` values
+    /// and captured variables, each with 64 bytes on top of its contents; the
+    /// register stack; and the copies that a builtin makes while it runs. A
+    /// value counts one time, as long as anything refers to it: a script, a
+    /// cycle of values, or the host. Arguments from the host and results of
+    /// host functions count from the moment that a script gets them.
+    ///
+    /// Not counted: the compiled script, the contents of opaque host
+    /// values, what a host function allocates for itself, and the few bytes
+    /// that a dead value keeps while a `weak` still refers to it.
+    ///
+    /// The sizes are close estimates, not those of the allocator. The size of
+    /// a large copy is checked before it is made, and small allocations can
+    /// pass the limit by 1/16 before the fault. The process can need more for
+    /// a moment, for example two times the size of a string while it is
+    /// made. The bookkeeping makes each allocation slower.
+    pub memory_limit: Option<usize>,
     /// Where `print`/`println` deliver their text.
     pub out: PrintHook,
 }
@@ -86,6 +109,7 @@ impl Default for VmConfig {
             fuel: None,
             call_depth: DEFAULT_CALL_DEPTH_LIMIT,
             reentry_depth: REENTRY_DEPTH_LIMIT,
+            memory_limit: None,
             out: stdout_sink(),
         }
     }
@@ -97,6 +121,7 @@ impl std::fmt::Debug for VmConfig {
             .field("fuel", &self.fuel)
             .field("call_depth", &self.call_depth)
             .field("reentry_depth", &self.reentry_depth)
+            .field("memory_limit", &self.memory_limit)
             .field("out", &"<sink>")
             .finish()
     }
@@ -167,6 +192,9 @@ pub struct Vm {
     reentry_depth: usize,
     /// Ceiling for `reentry_depth`; see [`VmConfig::reentry_depth`].
     reentry_limit: usize,
+    /// The ledger of the memory limit; `None` without a limit. See
+    /// [`VmConfig::memory_limit`].
+    memory: Option<Box<memory::Memory>>,
     /// Where `print`/`println` deliver their text.
     out: PrintHook,
     /// Defs visible before any unit is loaded (builtins + host
@@ -206,6 +234,9 @@ impl Vm {
             fuel: config.fuel,
             reentry_depth: 0,
             reentry_limit: config.reentry_depth,
+            memory: config
+                .memory_limit
+                .map(|limit| Box::new(memory::Memory::new(limit))),
             out: config.out,
             base_defs: registry.defs.clone(),
             no_impls: wscript_core::bytecode::ImplMaps::default(),
@@ -304,6 +335,9 @@ impl Vm {
         args: Vec<Value>,
     ) -> Result<Value, RuntimeError> {
         let unit_idx = self.load(unit)?;
+        for arg in &args {
+            self.track(arg)?;
+        }
         let entry_depth = self.frames.len();
         self.push_frame(unit_idx, proto, usize::MAX, None, Args::Values(&args))?;
         let result = self.execute(entry_depth);
@@ -411,6 +445,9 @@ impl Vm {
         // args somewhere addressable rather than off the end of the stack.
         let needed = base + n_regs.max(args.len());
         if self.stack.len() < needed {
+            if needed > self.stack.capacity() {
+                self.check_room((needed - self.stack.capacity()) * memory::VALUE_BYTES)?;
+            }
             self.stack.resize(needed, Value::Unit);
         }
         match args {
@@ -464,6 +501,9 @@ impl Vm {
             return Err(
                 self.fault("host re-entry too deep (host function and script calling each other?)")
             );
+        }
+        for arg in &args {
+            self.track(arg)?;
         }
         self.reentry_depth += 1;
         let entry_depth = self.frames.len();
@@ -729,10 +769,12 @@ impl Vm {
                     let a = string!(base, a);
                     let b = string!(base, b);
                     transfer.charge_copy(self, a.len() + b.len())?;
+                    self.check_room(a.len() + b.len())?;
                     let mut s = String::with_capacity(a.len() + b.len());
                     s.push_str(&a);
                     s.push_str(&b);
                     reg!(base, dst) = Value::Str(Rc::from(s.as_str()));
+                    self.track_slot(base + dst as usize)?;
                 }
 
                 Instr::Not { dst, src } => {
@@ -822,7 +864,10 @@ impl Vm {
                                 imp.call(&mut ctx, host_args)
                             })?;
                             match result {
-                                Ok(v) => reg!(base, dst) = v,
+                                Ok(v) => {
+                                    reg!(base, dst) = v;
+                                    self.track_slot(base + dst as usize)?;
+                                }
                                 Err(e) => return Err(self.host_fault(e)),
                             }
                         }
@@ -913,6 +958,7 @@ impl Vm {
                         .map(|i| self.stack[base + abase as usize + i].clone())
                         .collect();
                     reg!(base, dst) = Value::new_struct(wscript_core::defs::DefId(def), fields);
+                    self.track_slot(base + dst as usize)?;
                 }
                 Instr::GetField { dst, obj, idx } => {
                     let v = match &reg!(base, obj) {
@@ -962,6 +1008,7 @@ impl Vm {
                         .collect();
                     reg!(base, dst) =
                         Value::new_enum(wscript_core::defs::DefId(def), tag as u32, fields);
+                    self.track_slot(base + dst as usize)?;
                 }
                 Instr::GetTag { dst, obj } => {
                     let tag = match &reg!(base, obj) {
@@ -985,6 +1032,7 @@ impl Vm {
                         .map(|i| self.stack[base + abase as usize + i].clone())
                         .collect();
                     reg!(base, dst) = Value::new_list(items);
+                    self.track_slot(base + dst as usize)?;
                 }
                 Instr::NewMap {
                     dst,
@@ -1003,6 +1051,7 @@ impl Vm {
                         map.insert(key, v);
                     }
                     reg!(base, dst) = Value::new_map(map);
+                    self.track_slot(base + dst as usize)?;
                 }
                 Instr::ListIndexGet { dst, list, idx } => {
                     let i = int!(base, idx);
@@ -1095,11 +1144,13 @@ impl Vm {
                             )));
                         }
                     }
+                    self.track_growth(base + map as usize)?;
                 }
 
                 Instr::NewCell { dst, src } => {
                     let v = reg!(base, src).clone();
                     reg!(base, dst) = Value::Cell(Rc::new(std::cell::RefCell::new(v)));
+                    self.track_slot(base + dst as usize)?;
                 }
                 Instr::CellGet { dst, cell } => {
                     let v = match &reg!(base, cell) {
@@ -1159,6 +1210,7 @@ impl Vm {
                         proto,
                         captures,
                     }));
+                    self.track_slot(base + dst as usize)?;
                 }
                 Instr::LoadCapture { dst, slot } => {
                     let frame = self.frames.last().unwrap();
@@ -1178,6 +1230,7 @@ impl Vm {
                         vtable: vt,
                         inner,
                     }));
+                    self.track_slot(base + dst as usize)?;
                 }
 
                 Instr::Fault { code } => {
