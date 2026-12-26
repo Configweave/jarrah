@@ -32,8 +32,8 @@ use wscript_core::span::Span;
 
 use crate::ast::*;
 use crate::check::{
-    BinOpKind, CallKind, CapSrc, CheckResult, ConvKind, FnInfo, FnSource, ForKind, IndexKind, LocalId,
-    MethodRes, PathRes, PreludeFn, PrimKind, StructLitRes, TryKind, UnOpKind, VarRes,
+    BinOpKind, CallKind, CapSrc, CheckResult, ConvKind, FnInfo, FnSource, ForKind, IndexKind,
+    LocalId, MethodRes, PathRes, PreludeFn, PrimKind, StructLitRes, TryKind, UnOpKind, VarRes,
 };
 
 /// Emit a whole (possibly multi-file) program into one merged unit.

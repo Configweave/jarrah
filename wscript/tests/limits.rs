@@ -6,10 +6,9 @@
 //! wrap, so each case also tries a size that wraps to a small number.
 //!
 //! The sources are generated, and each is about as large as it has to be to
-//! reach its limit. Keep the elements trivial: the size of the suite's
-//! slowest programs is decided here.
+//! reach its limit. Keep the elements trivial, so that the suite stays fast.
 
-use wscript::{Context, Error, FromValue, UnitExt, Vm};
+use wscript::{Context, Error, FromValue, Vm};
 
 const MAX: usize = u16::MAX as usize;
 
@@ -33,7 +32,11 @@ fn refused(src: &str, what: &str) {
     match Context::new().compile(src) {
         Ok(_) => panic!("compiled, but `{what}` was expected"),
         Err(Error::Compile(diags)) => {
-            let shown: Vec<_> = diags.iter().map(|d| (d.code, &d.message)).collect();
+            let shown: Vec<_> = diags
+                .iter()
+                .take(5)
+                .map(|d| (d.code, &d.message))
+                .collect();
             assert!(
                 matches!(&shown[..], [("E0280", m)] if m.contains(what)),
                 "expected one E0280 with `{what}`, got {shown:?}"
@@ -65,7 +68,10 @@ fn list_literal() {
 fn map_literal() {
     let src = |n| {
         let entries = repeat(n, |i| format!("{i}:{i},"));
-        format!("fn main() -> int {{ let m = #{{{entries}}}; m.len() + m[{}] }}", n - 1)
+        format!(
+            "fn main() -> int {{ let m = #{{{entries}}}; m.len() + m[{}] }}",
+            n - 1
+        )
     };
     // One local and the return register, then the entries.
     let most = (MAX - 2) / 2;
@@ -128,7 +134,7 @@ fn struct_fields_and_trait_methods() {
         &format!("enum E {{ V {{ {fields} }} }}\nfn main() {{}}"),
         "variant `E::V` is too large: it has 65536 fields",
     );
-    let methods = repeat(MAX + 1, |i| format!("fn m{i}(self);"));
+    let methods = repeat(MAX + 1, |i| format!("fn m{i}(self)\n"));
     refused(
         &format!("trait T {{ {methods} }}\nfn main() {{}}"),
         "trait `T` is too large: it has 65536 methods",
