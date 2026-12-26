@@ -140,7 +140,7 @@ impl Damageable for Point {
 - `Option[T]` and `Result[T, E]` are stdlib enums (always available, no import).
 - `?` operator on both, with the same semantics as Rust (early-return the `None`/`Err`).
 - Host function errors map to script-level `Result` (§6.3) so `?` composes across the host boundary.
-- No exceptions. VM-level faults (e.g., index out of bounds, RefCell-style aliasing at the host boundary) surface as `Result` errors or, for true bugs, a trappable VM fault the *host* receives as `Err` — script code never catches panics. A fault carries the message, the faulting span, and a full script-level stack trace (one frame per call, innermost first, each with a source span); the CLI renders each frame as `file:line:col`.
+- No exceptions. VM-level faults (e.g., index out of bounds, RefCell-style aliasing at the host boundary) surface as `Result` errors or, for true bugs, a trappable VM fault the *host* receives as `Err` — script code never catches panics. A fault carries the message, the faulting span, and a full script-level stack trace (one frame per call, innermost first, each with a source span); the CLI renders visible frames as `file:line:col`.
 
 ### 3.6 Generics: the deliberate cut
 
@@ -324,8 +324,9 @@ Binary name `wscript`:
 - `wscript fmt` — **stretch goal**, only if trivial; do not block v1 on a formatter.
 
 Pretty diagnostics with source spans, colors when TTY. Runtime faults
-render the message, a source snippet at the fault site, and a full script
-stack trace with per-frame `file:line:col`.
+render the message, a source snippet when available, and a script stack
+trace with per-frame `file:line:col`. For more than 21 frames the CLI
+shows the first and last ten and reports how many frames it omitted.
 
 ## 9. LSP
 
@@ -333,7 +334,7 @@ stack trace with per-frame `file:line:col`.
 - **v1 features, in priority order:**
   1. Diagnostics (straight reuse of compiler errors; requires the error-recovering parser from §5.1)
   2. Hover (inferred types, signatures, doc strings on host decls if present)
-  3. Go-to-definition (script-local symbols; host symbols jump to `.wscripti` entry)
+  3. Go-to-definition (script symbols jump to their declaration in the current or imported file, host symbols jump to the `.wscripti` entry)
   4. Completions (keywords, in-scope symbols, module members, struct fields, enum variants after `::`, methods after `.`)
 - **Deferred:** rename, find-references, semantic tokens, formatting, code actions.
 
@@ -342,6 +343,7 @@ stack trace with per-frame `file:line:col`.
 The point of wscript is scripting against host-registered APIs the LSP has never seen. Fix:
 
 - `Context::write_interface(path)` dumps every registered module/function/type/const signature to a `.wscripti` interface file — a *textual, human-readable* subset of wscript syntax (declarations only, no bodies), versioned and diff-friendly. Think `.d.ts`.
+- Within one `.wscripti` file, structs and enums may refer to each other in any declaration order.
 - A small project manifest (`wscript.toml`) in the workspace root lists `.wscripti` files (and later, settings). The LSP and `wscript check` both honor it.
 - `wscript-std` ships generated `.wscripti` files for its modules so the LSP works out of the box for CLI scripts.
 - The `.wscripti` grammar is a strict subset of the language grammar — parse it with the same parser.

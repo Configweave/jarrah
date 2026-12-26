@@ -69,6 +69,63 @@ fn pane_module() -> Module {
 // ------------------------------------------------- function registration
 
 #[test]
+fn fmt_literal_keeps_brace_escapes() {
+    let ctx = Context::new();
+    let unit = ctx
+        .compile(r#"fn main() -> string { fmt("{{}} {}", 1) + "{{}}" }"#)
+        .unwrap();
+    let result: String = Vm::new(&ctx).call_unit(&unit, "main", ()).unwrap();
+    assert_eq!(result, "{} 1{}");
+}
+
+#[test]
+fn unit_handle_checks_the_return_type_at_lookup() {
+    let unit = Context::new().compile("fn main() -> int { 1 }").unwrap();
+    assert!(matches!(
+        unit.fn_handle::<(), ()>("main"),
+        Err(Error::Signature(_))
+    ));
+}
+
+#[test]
+fn duplicate_trait_impl_method_is_rejected() {
+    let src = "trait T { fn n(self) -> int }
+struct S { x: int }
+impl T for S {
+    fn n(self) -> int { 1 }
+    fn n(self) -> int { 2 }
+}
+fn main() {}";
+    let Err(Error::Compile(diags)) = Context::new().compile(src) else {
+        panic!("expected a duplicate method error");
+    };
+    let duplicate = diags.iter().find(|d| d.code == "E0205").unwrap();
+    assert_eq!(duplicate.span.lo as usize, src.rfind("n(self)").unwrap());
+}
+
+#[test]
+fn minimum_int_literal_in_expression_and_pattern() {
+    let ctx = Context::new();
+    let unit = ctx
+        .compile(
+            "fn main() -> int {
+                let n = -9223372036854775808
+                match n { -9_223_372_036_854_775_808 => n, _ => 0 }
+            }",
+        )
+        .unwrap();
+    let result: i64 = Vm::new(&ctx).call_unit(&unit, "main", ()).unwrap();
+    assert_eq!(result, i64::MIN);
+    for expr in ["9223372036854775808", "0 - 9223372036854775808"] {
+        let src = format!("fn main() -> int {{ {expr} }}");
+        let Err(Error::Compile(diags)) = ctx.compile(&src) else {
+            panic!("accepted {expr}");
+        };
+        assert!(diags.iter().any(|d| d.code == "E0006"));
+    }
+}
+
+#[test]
 fn host_fns_and_consts() {
     let ctx = Context::new().module(term_module());
     let unit = ctx

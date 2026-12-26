@@ -15,6 +15,9 @@ use crate::parser::{MAX_NESTED_LEVELS, nested_too_deeply};
 use crate::token::{StrPart, Token, TokenKind};
 
 pub struct LexOutput {
+    /// Literal templates with doubled braces, before interpolation unescapes
+    /// them. Only a resolved prelude fmt call needs this spelling.
+    pub(crate) templates: Vec<(u32, String)>,
     pub tokens: Vec<Token>,
     pub diags: Vec<Diagnostic>,
     /// Interpolation holes nested past `MAX_NESTED_LEVELS`: E0114 is in
@@ -31,6 +34,7 @@ pub fn lex(src: &str) -> LexOutput {
 /// space (see `wscript_core::source_map`).
 pub fn lex_at(src: &str, base: u32) -> LexOutput {
     let mut out = Lexer {
+        templates: Vec::new(),
         src,
         bytes: src.as_bytes(),
         pos: 0,
@@ -42,6 +46,9 @@ pub fn lex_at(src: &str, base: u32) -> LexOutput {
     }
     .run();
     if base != 0 {
+        for (offset, _) in &mut out.templates {
+            *offset += base;
+        }
         for t in &mut out.tokens {
             shift_token(t, base);
         }
@@ -78,6 +85,7 @@ enum Delim {
 }
 
 struct Lexer<'s> {
+    templates: Vec<(u32, String)>,
     src: &'s str,
     bytes: &'s [u8],
     pos: usize,
@@ -139,6 +147,7 @@ impl<'s> Lexer<'s> {
             span: Span::new(end, end),
         });
         LexOutput {
+            templates: self.templates,
             tokens: self.tokens,
             diags: self.diags,
             depth_exceeded: self.depth_exceeded,
@@ -213,6 +222,8 @@ impl<'s> Lexer<'s> {
     fn string_lit(&mut self, start: usize) {
         self.pos += 1;
         let mut value = String::new();
+        let mut template = String::new();
+        let mut copied = 0;
         let mut parts: Vec<StrPart> = Vec::new();
         loop {
             match self.bytes.get(self.pos) {
@@ -241,12 +252,13 @@ impl<'s> Lexer<'s> {
                 // Interpolation. Escapes and fmt-template compatibility:
                 // `{{`/`}}` are literal braces, `{}` and `{:spec}` stay
                 // literal text (fmt placeholders), `{expr}` is a hole.
-                Some(b'{') if self.peek(1) == Some(b'{') => {
-                    value.push('{');
-                    self.pos += 2;
-                }
-                Some(b'}') if self.peek(1) == Some(b'}') => {
-                    value.push('}');
+                Some(&brace) if matches!(brace, b'{' | b'}') && self.peek(1) == Some(brace) => {
+                    value.push(brace as char);
+                    if parts.is_empty() {
+                        template.push_str(&value[copied..]);
+                        template.push(brace as char);
+                        copied = value.len();
+                    }
                     self.pos += 2;
                 }
                 Some(b'{') if matches!(self.peek(1), Some(b'}') | Some(b':')) => {
@@ -268,6 +280,10 @@ impl<'s> Lexer<'s> {
             }
         }
         if parts.is_empty() {
+            if copied != 0 {
+                template.push_str(&value[copied..]);
+                self.templates.push((start as u32, template));
+            }
             // Fast path: a plain string — identical tokens to before.
             self.push(TokenKind::Str(value), start);
         } else {
@@ -499,6 +515,34 @@ impl<'s> Lexer<'s> {
         }
     }
 
+    fn integer(&mut self, digits: &str, radix: u32, suffix: Option<String>, start: usize) {
+        match u64::from_str_radix(digits, radix) {
+            Ok(n) if i64::try_from(n).is_ok() => {
+                self.push(TokenKind::Int(n as i64, suffix), start);
+            }
+            Ok(n) if suffix.is_none() && n == i64::MIN.unsigned_abs() => {
+                self.push(TokenKind::MinIntMagnitude, start);
+            }
+            _ => {
+                let (message, help) = if radix == 16 {
+                    (
+                        "invalid hex literal",
+                        "hex literals look like `0xFF` and must fit in 64 bits",
+                    )
+                } else {
+                    (
+                        "integer literal too large",
+                        "`int` is a signed 64-bit integer",
+                    )
+                };
+                self.diags.push(
+                    Diagnostic::error("E0006", self.span_from(start), message).with_help(help),
+                );
+                self.push(TokenKind::Int(0, None), start);
+            }
+        }
+    }
+
     fn number(&mut self, start: usize) {
         if self.bytes[self.pos] == b'0' && matches!(self.peek(1), Some(b'x') | Some(b'X')) {
             self.pos += 2;
@@ -515,16 +559,7 @@ impl<'s> Lexer<'s> {
                 .filter(|c| *c != '_')
                 .collect();
             let suffix = self.unit_suffix();
-            match i64::from_str_radix(&digits, 16) {
-                Ok(n) => self.push(TokenKind::Int(n, suffix), start),
-                Err(_) => {
-                    self.diags.push(
-                        Diagnostic::error("E0006", self.span_from(start), "invalid hex literal")
-                            .with_help("hex literals look like `0xFF` and must fit in 64 bits"),
-                    );
-                    self.push(TokenKind::Int(0, None), start);
-                }
-            }
+            self.integer(&digits, 16, suffix, start);
             return;
         }
         while self
@@ -578,20 +613,7 @@ impl<'s> Lexer<'s> {
                 }
             }
         } else {
-            match text.parse::<i64>() {
-                Ok(n) => self.push(TokenKind::Int(n, suffix), start),
-                Err(_) => {
-                    self.diags.push(
-                        Diagnostic::error(
-                            "E0006",
-                            self.span_from(start),
-                            "integer literal too large",
-                        )
-                        .with_help("`int` is a signed 64-bit integer"),
-                    );
-                    self.push(TokenKind::Int(0, None), start);
-                }
-            }
+            self.integer(&text, 10, suffix, start);
         }
     }
 

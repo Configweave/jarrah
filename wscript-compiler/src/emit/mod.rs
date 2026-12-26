@@ -643,6 +643,10 @@ impl<'e, 'a> FnEmitter<'e, 'a> {
                 self.push(Instr::LoadConst { dst: dst.0, k });
             }
             ExprKind::StrLit(s) => {
+                let s = match self.em.res.lowering(e.id) {
+                    Some(crate::check::Lowering::FmtTemplate(template)) => template,
+                    _ => s,
+                };
                 let k = self.em.intern_const(Const::Str(s.as_str().into()));
                 self.push(Instr::LoadConst { dst: dst.0, k });
             }
