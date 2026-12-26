@@ -914,7 +914,7 @@ impl Vm {
     }
 
     /// A copy of the elements of a list (not of what they refer to).
-    fn copy_list(&mut self, list: &RefCell<Vec<Value>>) -> Result<Vec<Value>, RuntimeError> {
+    fn copy_list(&mut self, list: &Rc<RefCell<Vec<Value>>>) -> Result<Vec<Value>, RuntimeError> {
         self.charge_fuel(list.borrow().len())?;
         Ok(list.borrow().clone())
     }
@@ -922,7 +922,7 @@ impl Vm {
     /// Like [`Vm::copy_list`], for the entries of a map.
     fn copy_map(
         &mut self,
-        map: &RefCell<BTreeMap<Key, Value>>,
+        map: &Rc<RefCell<BTreeMap<Key, Value>>>,
     ) -> Result<BTreeMap<Key, Value>, RuntimeError> {
         self.charge_fuel(map.borrow().len())?;
         Ok(map.borrow().clone())
