@@ -31,9 +31,8 @@ use wscript_cli::manifest::{Mode, project_for};
 use wscript_core::bytecode::{Builtin, CallTarget, CompiledUnit, Instr};
 
 /// Bigger than any corpus script needs, so nothing in the table is a
-/// truncated run. Fuel is charged in dispatched instructions (PRD §5.2),
-/// a straight-line block at a time, so the size of the tank does not
-/// affect what a run costs.
+/// truncated run. Fuel is charged for what a script does (PRD §5.2), so the
+/// size of the tank does not affect what a run costs.
 const TANK: u64 = 1_000_000_000;
 
 fn workspace_root() -> PathBuf {
@@ -272,10 +271,11 @@ fn host_context() -> Context {
 // ---------------------------------------------------------- the table
 
 const PREAMBLE: &str = "\
-# Fuel charged by every case in the corpus, in dispatched instructions
-# (PRD §5.2) — the metered dispatch loop charges a straight-line block at
-# a time, so a number is an instruction count, not a count of the points
-# where fuel was taken.
+# Fuel charged by every case in the corpus: dispatched instructions, plus
+# 1 for each value that a structural operation visits and for each byte or
+# element that an operator or a builtin copies (PRD §5.2). The metered
+# dispatch loop charges a straight-line block at a time, so a number is not
+# a count of the points where fuel was taken.
 #
 # Regenerate with `just fuel-regen`, then read the diff. A number moving is
 # a behavioural change, not a detail: a host with a per-tick budget sees it
