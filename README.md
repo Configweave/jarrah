@@ -95,6 +95,9 @@ Examples live in `examples/` (run with `wscript run`) and
 `just ci::check` is the merge bar — format check, lint, tests, examples — and is
 what CI runs, one job per part. `just --list ci` shows the parts individually.
 
+The tests give random source text to the compiler for some seconds, with a fixed
+seed. `just fuzz-run 600 7` does it for 600 seconds with seed 7.
+
 ### Releases
 
 Releases are cut by CI from `main`; nothing is tagged by hand. An empty commit

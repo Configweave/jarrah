@@ -53,6 +53,10 @@ the skill (delete `.claude/skills/wscript` first — stale files aren't wiped).
 - Regenerate the fuel table after adding a corpus script or changing what
   execution costs: `just fuel-regen`. Fuel is observable behaviour — a moved
   number in `tests/fuel.snap` is a behavioural diff to review, not noise.
+- `wscript-cli/tests/fuzz.rs` gives random and mutated scripts to the compiler,
+  with a fixed seed and a time limit in `just ci::check`. After a change to the
+  lexer, parser, checker or emitter, run it longer: `just fuzz-run <seconds>
+  <seed>`. Its header says how to find the input of a failure.
 - Releases are trailer-gated CI, never a hand-made tag. An empty commit on
   `main` carrying `pre-release: true` (or `release: true`) makes
   `.github/workflows/ci.yml` compute the version from the conventional commits

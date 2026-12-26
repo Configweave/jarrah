@@ -180,10 +180,12 @@ fn random_tokens(rng: &mut Rng) -> String {
     out
 }
 
-/// Change `src` in one to six places. `other` gives lines to insert.
+/// Change `src` in one place, or in up to six. `other` gives lines to insert.
 fn mutate(rng: &mut Rng, src: &str, other: &str) -> String {
     let mut pieces: Vec<String> = split(src).into_iter().map(String::from).collect();
-    for _ in 0..1 + rng.below(6) {
+    // One change often leaves a script that compiles, for the emitter.
+    let most = [1, 1, 6][rng.below(3)];
+    for _ in 0..1 + rng.below(most) {
         if pieces.is_empty() {
             break;
         }
@@ -192,9 +194,8 @@ fn mutate(rng: &mut Rng, src: &str, other: &str) -> String {
             // A word for a word of the same script, and an operator for an
             // operator: many of these scripts still compile.
             0..=4 => {
-                let words: Vec<usize> = (0..pieces.len())
-                    .filter(|&i| is_word(&pieces[i]))
-                    .collect();
+                let words: Vec<usize> =
+                    (0..pieces.len()).filter(|&i| is_word(&pieces[i])).collect();
                 if !words.is_empty() {
                     let (to, from) = (rng.below(words.len()), rng.below(words.len()));
                     pieces[words[to]] = pieces[words[from]].clone();
@@ -546,8 +547,8 @@ fn sources_in(dir: &str, ext: &str, out: &mut Vec<PathBuf>) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     let mut dirs = vec![root.join(dir)];
     while let Some(dir) = dirs.pop() {
-        let entries =
-            std::fs::read_dir(&dir).unwrap_or_else(|e| panic!("cannot read {}: {e}", dir.display()));
+        let entries = std::fs::read_dir(&dir)
+            .unwrap_or_else(|e| panic!("cannot read {}: {e}", dir.display()));
         for path in entries.map(|e| e.unwrap().path()) {
             if path.is_dir() {
                 dirs.push(path);

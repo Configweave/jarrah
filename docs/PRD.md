@@ -368,7 +368,7 @@ Each milestone should land with tests passing and an updated `examples/` script 
 - Type checker: positive/negative test pairs per feature, especially match exhaustiveness and host-signature misuse.
 - VM: behavior tests written *in wscript* under `tests/scripts/`, runner asserts on output/exit.
 - Interop: round-trip conversion tests for every `FromValue`/`IntoValue` impl; aliasing-violation-returns-Err tests.
-- Fuzzing the parser (cargo-fuzz) is a stretch goal.
+- Fuzzing: `wscript-cli/tests/fuzz.rs` gives random and mutated source text to the lexer, parser, checker and emitter. `just ci::check` runs a short part with a fixed seed; `just fuzz-run <seconds> <seed>` runs longer.
 
 ## 12. Risks & known tradeoffs (decided — do not relitigate without flagging)
 
