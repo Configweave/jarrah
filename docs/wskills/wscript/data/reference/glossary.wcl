@@ -160,3 +160,10 @@ term fuel {
   aliases    = ["execution budget"]
   audience   = :both
 }
+
+term memory_limit {
+  term       = "memory limit"
+  definition = "An optional number of bytes that live script values may take on one Vm, set with `VmConfig::memory_limit`. A script that passes it faults trappably with \"memory limit exceeded\". Off by default. The Faults concept says what counts."
+  aliases    = ["heap limit"]
+  audience   = :both
+}

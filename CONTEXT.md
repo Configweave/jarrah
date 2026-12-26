@@ -238,6 +238,12 @@ surfaces at the end of the current straight-line run. Structural operations
 operator or builtin that copies a string, list or map charges 1 for each byte or
 element, before it makes the copy.
 
+**Memory limit** — an optional number of bytes that the values of scripts may
+take (`VmConfig::memory_limit`). The VM keeps a **ledger** with an entry for each
+live object (`wscript-vm/src/memory.rs`); a **sweep** of it drops the dead ones
+when the sum passes the limit, and the script faults when the live ones are still
+too much.
+
 **Fault** — a runtime error (`ScriptFault`): a message, a span and a **trace** of
 frames. Trappable by the host. Distinct from a **diagnostic**, which is
 compile-time and carries a code.

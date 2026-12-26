@@ -31,9 +31,8 @@ use wscript_cli::manifest::{Mode, project_for};
 use wscript_core::bytecode::{Builtin, CallTarget, CompiledUnit, Instr};
 
 /// Bigger than any corpus script needs, so nothing in the table is a
-/// truncated run. Fuel is charged in dispatched instructions (PRD §5.2),
-/// a straight-line block at a time, so the size of the tank does not
-/// affect what a run costs.
+/// truncated run. Fuel is charged for what a script does (PRD §5.2), so the
+/// size of the tank does not affect what a run costs.
 const TANK: u64 = 1_000_000_000;
 
 fn workspace_root() -> PathBuf {

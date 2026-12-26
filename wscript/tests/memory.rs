@@ -200,7 +200,9 @@ fn values_of_the_host_count() {
     );
 
     let ctx = Context::new();
-    let unit = ctx.compile("fn main(s: string) -> int { s.len() }").unwrap();
+    let unit = ctx
+        .compile("fn main(s: string) -> int { s.len() }")
+        .unwrap();
     let mut vm = vm(&ctx, MIB);
     let small = "x".repeat(MIB / 2);
     assert_eq!(vm.call::<_, i64>(&unit, "main", (small,)).unwrap(), 524_288);
