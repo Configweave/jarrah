@@ -11,7 +11,9 @@
 //!    recursive walk threads a depth counter and faults past
 //!    [`MAX_VALUE_DEPTH`] — a trappable [`RuntimeError`], never a native
 //!    stack overflow. The `Rc::ptr_eq` fast paths keep `x == x` true for
-//!    cyclic values without recursing.
+//!    cyclic values without recursing. A walk that a custom impl starts
+//!    counts on from the walk that called the impl, so the bound holds for
+//!    all of them together.
 //!
 //! 2. **No `RefCell` borrow is held across script re-entry.** `value_eq`,
 //!    `value_cmp` and `fmt_value` can call custom impls, which run script
@@ -21,7 +23,9 @@
 //!    `deep_clone` never runs script code (Clone is derive-only, PRD §3.8)
 //!    and may hold shared borrows across its own recursion.
 
+use std::cell::RefCell;
 use std::cmp::Ordering;
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use wscript_core::defs::{DefId, DefTable, VariantKind};
@@ -37,8 +41,8 @@ const DEPTH_FAULT: &str = "value nesting too deep (cyclic value?)";
 /// borrow. `Ok(None)` = both ended; `Err(())` = lengths diverged (a custom
 /// impl mutated an operand mid-walk — callers treat that as unequal).
 fn pair_at(
-    x: &std::cell::RefCell<Vec<Value>>,
-    y: &std::cell::RefCell<Vec<Value>>,
+    x: &RefCell<Vec<Value>>,
+    y: &RefCell<Vec<Value>>,
     i: usize,
 ) -> Result<Option<(Value, Value)>, ()> {
     let (xb, yb) = (x.borrow(), y.borrow());
@@ -51,7 +55,7 @@ fn pair_at(
 
 impl Vm {
     pub(crate) fn value_eq(&mut self, a: &Value, b: &Value) -> Result<bool, RuntimeError> {
-        self.value_eq_at(a, b, 0)
+        self.value_eq_at(a, b, self.walk_depth)
     }
 
     fn value_eq_at(&mut self, a: &Value, b: &Value, depth: usize) -> Result<bool, RuntimeError> {
@@ -67,24 +71,8 @@ impl Vm {
             (Value::Char(x), Value::Char(y)) => x == y,
             (Value::Str(x), Value::Str(y)) => x == y,
             (Value::List(x), Value::List(y)) => {
-                if Rc::ptr_eq(x, y) {
-                    return Ok(true);
-                }
-                if x.borrow().len() != y.borrow().len() {
-                    return Ok(false);
-                }
-                let mut i = 0;
-                loop {
-                    let Ok(pair) = pair_at(x, y, i) else {
-                        return Ok(false);
-                    };
-                    let Some((xv, yv)) = pair else { break };
-                    if !self.value_eq_at(&xv, &yv, depth + 1)? {
-                        return Ok(false);
-                    }
-                    i += 1;
-                }
-                true
+                Rc::ptr_eq(x, y)
+                    || (x.borrow().len() == y.borrow().len() && self.fields_eq(x, y, depth + 1)?)
             }
             (Value::Map(x), Value::Map(y)) => {
                 if Rc::ptr_eq(x, y) {
@@ -118,28 +106,9 @@ impl Vm {
                     return Ok(true);
                 }
                 if let Some(&proto) = self.unit_impls().eq.get(&x.def.0) {
-                    let r = self.call_proto_nested(
-                        self.cur_unit,
-                        proto,
-                        vec![Value::Struct(x.clone()), Value::Struct(y.clone())],
-                    )?;
-                    return match r {
-                        Value::Bool(b) => Ok(b),
-                        _ => Err(self.fault("custom Eq impl did not return bool")),
-                    };
+                    return self.custom_eq(proto, a, b, depth);
                 }
-                let mut i = 0;
-                loop {
-                    let Ok(pair) = pair_at(&x.fields, &y.fields, i) else {
-                        return Ok(false);
-                    };
-                    let Some((xv, yv)) = pair else { break };
-                    if !self.value_eq_at(&xv, &yv, depth + 1)? {
-                        return Ok(false);
-                    }
-                    i += 1;
-                }
-                true
+                return self.fields_eq(&x.fields, &y.fields, depth + 1);
             }
             (Value::Enum(x), Value::Enum(y)) => {
                 if x.def != y.def || x.tag != y.tag {
@@ -149,28 +118,9 @@ impl Vm {
                     return Ok(true);
                 }
                 if let Some(&proto) = self.unit_impls().eq.get(&x.def.0) {
-                    let r = self.call_proto_nested(
-                        self.cur_unit,
-                        proto,
-                        vec![Value::Enum(x.clone()), Value::Enum(y.clone())],
-                    )?;
-                    return match r {
-                        Value::Bool(b) => Ok(b),
-                        _ => Err(self.fault("custom Eq impl did not return bool")),
-                    };
+                    return self.custom_eq(proto, a, b, depth);
                 }
-                let mut i = 0;
-                loop {
-                    let Ok(pair) = pair_at(&x.fields, &y.fields, i) else {
-                        return Ok(false);
-                    };
-                    let Some((xv, yv)) = pair else { break };
-                    if !self.value_eq_at(&xv, &yv, depth + 1)? {
-                        return Ok(false);
-                    }
-                    i += 1;
-                }
-                true
+                return self.fields_eq(&x.fields, &y.fields, depth + 1);
             }
             (Value::Dyn(x), Value::Dyn(y)) => {
                 let (ix, iy) = (x.inner.clone(), y.inner.clone());
@@ -182,9 +132,46 @@ impl Vm {
         })
     }
 
+    /// Pairwise equality of two lists or two sets of fields, whose elements
+    /// are at level `depth`.
+    fn fields_eq(
+        &mut self,
+        x: &RefCell<Vec<Value>>,
+        y: &RefCell<Vec<Value>>,
+        depth: usize,
+    ) -> Result<bool, RuntimeError> {
+        let mut i = 0;
+        loop {
+            let Ok(pair) = pair_at(x, y, i) else {
+                return Ok(false);
+            };
+            let Some((xv, yv)) = pair else {
+                return Ok(true);
+            };
+            if !self.value_eq_at(&xv, &yv, depth)? {
+                return Ok(false);
+            }
+            i += 1;
+        }
+    }
+
+    fn custom_eq(
+        &mut self,
+        proto: u32,
+        a: &Value,
+        b: &Value,
+        depth: usize,
+    ) -> Result<bool, RuntimeError> {
+        let args = vec![a.clone(), b.clone()];
+        match self.call_proto_nested(self.cur_unit, proto, args, depth)? {
+            Value::Bool(b) => Ok(b),
+            _ => Err(self.fault("custom Eq impl did not return bool")),
+        }
+    }
+
     /// Three-way comparison: -1 / 0 / 1.
     pub(crate) fn value_cmp(&mut self, a: &Value, b: &Value) -> Result<i64, RuntimeError> {
-        self.value_cmp_at(a, b, 0)
+        self.value_cmp_at(a, b, self.walk_depth)
     }
 
     fn value_cmp_at(&mut self, a: &Value, b: &Value, depth: usize) -> Result<i64, RuntimeError> {
@@ -203,91 +190,26 @@ impl Vm {
                 if Rc::ptr_eq(x, y) {
                     return Ok(0);
                 }
-                let mut i = 0;
-                loop {
-                    // Lexicographic; lengths re-read per element so a
-                    // mutation mid-compare gives an unspecified result,
-                    // never a panic.
-                    let pair = {
-                        let (xb, yb) = (x.borrow(), y.borrow());
-                        match (xb.get(i), yb.get(i)) {
-                            (Some(xv), Some(yv)) => (xv.clone(), yv.clone()),
-                            (None, None) => return Ok(0),
-                            (None, Some(_)) => return Ok(-1),
-                            (Some(_), None) => return Ok(1),
-                        }
-                    };
-                    let c = self.value_cmp_at(&pair.0, &pair.1, depth + 1)?;
-                    if c != 0 {
-                        return Ok(c);
-                    }
-                    i += 1;
-                }
+                return self.fields_cmp(x, y, depth + 1);
             }
             (Value::Struct(x), Value::Struct(y)) if x.def == y.def => {
                 if let Some(&proto) = self.unit_impls().cmp.get(&x.def.0) {
-                    let r = self.call_proto_nested(
-                        self.cur_unit,
-                        proto,
-                        vec![Value::Struct(x.clone()), Value::Struct(y.clone())],
-                    )?;
-                    return match r {
-                        Value::Int(n) => Ok(n.signum()),
-                        _ => Err(self.fault("custom Ord impl did not return int")),
-                    };
+                    return self.custom_cmp(proto, a, b, depth);
                 }
                 // Derived path only: identity implies equality under a
                 // total structural order (a custom impl must still run).
                 if Rc::ptr_eq(x, y) {
                     return Ok(0);
                 }
-                let mut i = 0;
-                loop {
-                    let Ok(pair) = pair_at(&x.fields, &y.fields, i) else {
-                        return Ok(0);
-                    };
-                    let Some((xv, yv)) = pair else {
-                        return Ok(0);
-                    };
-                    let c = self.value_cmp_at(&xv, &yv, depth + 1)?;
-                    if c != 0 {
-                        return Ok(c);
-                    }
-                    i += 1;
-                }
+                return self.fields_cmp(&x.fields, &y.fields, depth + 1);
             }
             (Value::Enum(x), Value::Enum(y)) if x.def == y.def => {
                 if let Some(&proto) = self.unit_impls().cmp.get(&x.def.0) {
-                    let r = self.call_proto_nested(
-                        self.cur_unit,
-                        proto,
-                        vec![Value::Enum(x.clone()), Value::Enum(y.clone())],
-                    )?;
-                    return match r {
-                        Value::Int(n) => Ok(n.signum()),
-                        _ => Err(self.fault("custom Ord impl did not return int")),
-                    };
+                    return self.custom_cmp(proto, a, b, depth);
                 }
                 match x.tag.cmp(&y.tag) {
-                    Ordering::Equal => {
-                        if Rc::ptr_eq(x, y) {
-                            return Ok(0);
-                        }
-                        let mut i = 0;
-                        loop {
-                            let Ok(pair) = pair_at(&x.fields, &y.fields, i) else {
-                                return Ok(0);
-                            };
-                            let Some((xv, yv)) = pair else {
-                                return Ok(0);
-                            };
-                            let c = self.value_cmp_at(&xv, &yv, depth + 1)?;
-                            if c != 0 {
-                                return Ok(c);
-                            }
-                            i += 1;
-                        }
-                    }
+                    Ordering::Equal if Rc::ptr_eq(x, y) => Ordering::Equal,
+                    Ordering::Equal => return self.fields_cmp(&x.fields, &y.fields, depth + 1),
                     other => other,
                 }
             }
@@ -306,11 +228,54 @@ impl Vm {
         })
     }
 
+    /// Lexicographic order of two lists or two sets of fields, whose
+    /// elements are at level `depth`. The lengths are read again for each
+    /// element, so a mutation in the middle of the comparison gives an
+    /// unspecified result, never a panic.
+    fn fields_cmp(
+        &mut self,
+        x: &RefCell<Vec<Value>>,
+        y: &RefCell<Vec<Value>>,
+        depth: usize,
+    ) -> Result<i64, RuntimeError> {
+        let mut i = 0;
+        loop {
+            let pair = {
+                let (xb, yb) = (x.borrow(), y.borrow());
+                match (xb.get(i), yb.get(i)) {
+                    (Some(xv), Some(yv)) => (xv.clone(), yv.clone()),
+                    (None, None) => return Ok(0),
+                    (None, Some(_)) => return Ok(-1),
+                    (Some(_), None) => return Ok(1),
+                }
+            };
+            let c = self.value_cmp_at(&pair.0, &pair.1, depth)?;
+            if c != 0 {
+                return Ok(c);
+            }
+            i += 1;
+        }
+    }
+
+    fn custom_cmp(
+        &mut self,
+        proto: u32,
+        a: &Value,
+        b: &Value,
+        depth: usize,
+    ) -> Result<i64, RuntimeError> {
+        let args = vec![a.clone(), b.clone()];
+        match self.call_proto_nested(self.cur_unit, proto, args, depth)? {
+            Value::Int(n) => Ok(n.signum()),
+            _ => Err(self.fault("custom Ord impl did not return int")),
+        }
+    }
+
     /// Deep clone (derive `Clone`, PRD §3.8). Structs/enums/lists/maps are
     /// recreated recursively; strings are immutable (shared); functions,
     /// opaque handles, weak refs and dyn values copy the reference.
     pub(crate) fn deep_clone(&mut self, v: &Value) -> Result<Value, RuntimeError> {
-        self.deep_clone_at(v, 0)
+        self.deep_clone_at(v, self.walk_depth)
     }
 
     // INVARIANT: deep_clone must never call script code (Clone is
@@ -384,7 +349,7 @@ impl Vm {
     /// Display with custom `Display` impls (used by print/str/fmt).
     pub(crate) fn display_value(&mut self, v: &Value) -> Result<String, RuntimeError> {
         let mut out = String::new();
-        self.fmt_value(v, self.cur_unit, &mut out, false, 0)?;
+        self.fmt_value(v, self.cur_unit, &mut out, false, self.walk_depth)?;
         Ok(out)
     }
 
@@ -414,150 +379,162 @@ impl Vm {
             _ => None,
         };
         if let Some(proto) = custom {
-            let r = self.call_proto_nested(unit, proto, vec![v.clone()])?;
-            return match r {
-                Value::Str(s) => {
-                    out.push_str(&s);
-                    Ok(())
-                }
-                _ => Err(self.fault("custom Display impl did not return string")),
-            };
+            return self.fmt_custom(proto, v, unit, out, depth);
         }
         match v {
             Value::List(items) => {
                 out.push('[');
-                let mut i = 0;
-                loop {
-                    // Per-element access: a custom Display on an element
-                    // may mutate the list being printed.
-                    let item = { items.borrow().get(i).cloned() };
-                    let Some(x) = item else { break };
-                    if i > 0 {
-                        out.push_str(", ");
-                    }
-                    self.fmt_value(&x, unit, out, true, depth + 1)?;
-                    i += 1;
-                }
+                self.fmt_fields(items, &[], unit, out, depth + 1)?;
                 out.push(']');
                 Ok(())
             }
-            Value::Map(entries) => {
-                out.push_str("#{");
-                let keys: Vec<Key> = entries.borrow().keys().cloned().collect();
-                let mut first = true;
-                for k in &keys {
-                    let item = { entries.borrow().get(k).cloned() };
-                    let Some(x) = item else { continue };
-                    if !first {
-                        out.push_str(", ");
-                    }
-                    first = false;
-                    self.fmt_value(&k.to_value(), unit, out, true, depth + 1)?;
-                    out.push_str(": ");
-                    self.fmt_value(&x, unit, out, true, depth + 1)?;
-                }
-                out.push('}');
-                Ok(())
-            }
+            Value::Map(entries) => self.fmt_entries(entries, unit, out, depth + 1),
             Value::Struct(s) => {
-                let (name, field_names) = {
-                    let defs = self.defs_of(unit);
-                    let name = defs.name_of(s.def).to_string();
-                    let names: Vec<String> = defs
-                        .as_struct(s.def)
-                        .map(|sd| sd.fields.iter().map(|(n, _)| n.clone()).collect())
-                        .unwrap_or_default();
-                    (name, names)
+                let Some(names) = self.fmt_struct_head(s.def, unit, out) else {
+                    return Ok(()); // opaque
                 };
-                let opaque = self
-                    .defs_of(unit)
-                    .as_struct(s.def)
-                    .is_some_and(|sd| sd.opaque);
-                out.push_str(&name);
-                if opaque {
-                    out.push_str(" { <opaque> }");
-                    return Ok(());
-                }
-                out.push_str(" { ");
-                let mut i = 0;
-                loop {
-                    let item = { s.fields.borrow().get(i).cloned() };
-                    let Some(x) = item else { break };
-                    if i > 0 {
-                        out.push_str(", ");
-                    }
-                    if let Some(n) = field_names.get(i) {
-                        out.push_str(n);
-                        out.push_str(": ");
-                    }
-                    self.fmt_value(&x, unit, out, true, depth + 1)?;
-                    i += 1;
-                }
+                self.fmt_fields(&s.fields, &names, unit, out, depth + 1)?;
                 out.push_str(" }");
                 Ok(())
             }
             Value::Enum(e) => {
-                let (enum_name, vname, kind, field_names) = {
-                    let defs = self.defs_of(unit);
-                    let enum_name = defs.name_of(e.def).to_string();
-                    let (vname, kind, names) = defs
-                        .as_enum(e.def)
-                        .and_then(|ed| ed.variants.get(e.tag as usize))
-                        .map(|vd| {
-                            (
-                                vd.name.clone(),
-                                vd.kind,
-                                vd.fields.iter().map(|(n, _)| n.clone()).collect::<Vec<_>>(),
-                            )
-                        })
-                        .unwrap_or((format!("<tag {}>", e.tag), VariantKind::Tuple, vec![]));
-                    (enum_name, vname, kind, names)
+                let (kind, names) = self.fmt_enum_head(e.def, e.tag, unit, out);
+                let (open, close) = match kind {
+                    VariantKind::Unit => return Ok(()),
+                    VariantKind::Tuple => ("(", ")"),
+                    VariantKind::Struct => (" { ", " }"),
                 };
-                if enum_name != "Option" && enum_name != "Result" {
-                    out.push_str(&enum_name);
-                    out.push_str("::");
-                }
-                out.push_str(&vname);
-                match kind {
-                    VariantKind::Unit => {}
-                    VariantKind::Tuple => {
-                        out.push('(');
-                        let mut i = 0;
-                        loop {
-                            let item = { e.fields.borrow().get(i).cloned() };
-                            let Some(x) = item else { break };
-                            if i > 0 {
-                                out.push_str(", ");
-                            }
-                            self.fmt_value(&x, unit, out, true, depth + 1)?;
-                            i += 1;
-                        }
-                        out.push(')');
-                    }
-                    VariantKind::Struct => {
-                        out.push_str(" { ");
-                        let mut i = 0;
-                        loop {
-                            let item = { e.fields.borrow().get(i).cloned() };
-                            let Some(x) = item else { break };
-                            if i > 0 {
-                                out.push_str(", ");
-                            }
-                            if let Some(n) = field_names.get(i) {
-                                out.push_str(n);
-                                out.push_str(": ");
-                            }
-                            self.fmt_value(&x, unit, out, true, depth + 1)?;
-                            i += 1;
-                        }
-                        out.push_str(" }");
-                    }
-                }
+                out.push_str(open);
+                self.fmt_fields(&e.fields, &names, unit, out, depth + 1)?;
+                out.push_str(close);
                 Ok(())
             }
             other => {
                 out.push_str(&other_display(other, self.defs_of(unit), nested));
                 Ok(())
+            }
+        }
+    }
+}
+
+impl Vm {
+    fn fmt_custom(
+        &mut self,
+        proto: u32,
+        v: &Value,
+        unit: usize,
+        out: &mut String,
+        depth: usize,
+    ) -> Result<(), RuntimeError> {
+        match self.call_proto_nested(unit, proto, vec![v.clone()], depth)? {
+            Value::Str(s) => {
+                out.push_str(&s);
+                Ok(())
+            }
+            _ => Err(self.fault("custom Display impl did not return string")),
+        }
+    }
+
+    /// Render the elements of a list, or fields, with their names where
+    /// `names` has them.
+    fn fmt_fields(
+        &mut self,
+        items: &RefCell<Vec<Value>>,
+        names: &[String],
+        unit: usize,
+        out: &mut String,
+        depth: usize,
+    ) -> Result<(), RuntimeError> {
+        let mut i = 0;
+        loop {
+            // Per-element access: a custom Display on an element may mutate
+            // the list being printed.
+            let item = { items.borrow().get(i).cloned() };
+            let Some(x) = item else { return Ok(()) };
+            if i > 0 {
+                out.push_str(", ");
+            }
+            if let Some(n) = names.get(i) {
+                out.push_str(n);
+                out.push_str(": ");
+            }
+            self.fmt_value(&x, unit, out, true, depth)?;
+            i += 1;
+        }
+    }
+
+    fn fmt_entries(
+        &mut self,
+        entries: &RefCell<BTreeMap<Key, Value>>,
+        unit: usize,
+        out: &mut String,
+        depth: usize,
+    ) -> Result<(), RuntimeError> {
+        out.push_str("#{");
+        let keys: Vec<Key> = entries.borrow().keys().cloned().collect();
+        let mut first = true;
+        for k in &keys {
+            let item = { entries.borrow().get(k).cloned() };
+            let Some(x) = item else { continue };
+            if !first {
+                out.push_str(", ");
+            }
+            first = false;
+            self.fmt_value(&k.to_value(), unit, out, true, depth)?;
+            out.push_str(": ");
+            self.fmt_value(&x, unit, out, true, depth)?;
+        }
+        out.push('}');
+        Ok(())
+    }
+
+    /// Render a struct up to its first field, and give the field names.
+    /// `None` when the struct is opaque: then it is complete.
+    fn fmt_struct_head(&self, def: DefId, unit: usize, out: &mut String) -> Option<Vec<String>> {
+        let defs = self.defs_of(unit);
+        out.push_str(defs.name_of(def));
+        let sd = defs.as_struct(def);
+        if sd.is_some_and(|sd| sd.opaque) {
+            out.push_str(" { <opaque> }");
+            return None;
+        }
+        out.push_str(" { ");
+        Some(
+            sd.map(|sd| sd.fields.iter().map(|(n, _)| n.clone()).collect())
+                .unwrap_or_default(),
+        )
+    }
+
+    /// Render the name of an enum variant, and give the shape of its payload
+    /// and the names of its fields. A tuple payload has no names to show.
+    fn fmt_enum_head(
+        &self,
+        def: DefId,
+        tag: u32,
+        unit: usize,
+        out: &mut String,
+    ) -> (VariantKind, Vec<String>) {
+        let defs = self.defs_of(unit);
+        let enum_name = defs.name_of(def);
+        if enum_name != "Option" && enum_name != "Result" {
+            out.push_str(enum_name);
+            out.push_str("::");
+        }
+        match defs
+            .as_enum(def)
+            .and_then(|ed| ed.variants.get(tag as usize))
+        {
+            Some(vd) => {
+                out.push_str(&vd.name);
+                let names = match vd.kind {
+                    VariantKind::Struct => vd.fields.iter().map(|(n, _)| n.clone()).collect(),
+                    VariantKind::Tuple | VariantKind::Unit => vec![],
+                };
+                (vd.kind, names)
+            }
+            None => {
+                out.push_str(&format!("<tag {tag}>"));
+                (VariantKind::Tuple, vec![])
             }
         }
     }
