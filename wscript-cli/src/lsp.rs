@@ -21,6 +21,7 @@ use wscript::core::registry::{HostKind, HostRef};
 use wscript_compiler::check::{CompletionKind, render_sig};
 use wscript_compiler::wscripti::WscriptiIndex;
 
+use crate::diag_render::{file_idx, span_shift_back};
 use crate::manifest::{Mode, Project, project_for};
 
 pub fn run(project: Project) -> std::process::ExitCode {
@@ -262,11 +263,23 @@ impl LanguageServer for Backend {
         let Some(symbol) = editor.symbol_at(position_to_offset(&text, pos)) else {
             return Ok(None);
         };
-        // Script-local symbols.
+        // Definition spans are global, but LSP ranges are local to the target file.
         if let Some(span) = symbol.def_span {
+            let Some(idx) = file_idx(&analysis.source_map, span.lo) else {
+                return Ok(None);
+            };
+            let (path, source) = &analysis.sources[idx];
+            let uri = if idx == 0 {
+                uri
+            } else if let Some(target) = Uri::from_file_path(std::path::Path::new(path)) {
+                target
+            } else {
+                return Ok(None);
+            };
+            let local = span_shift_back(span, analysis.source_map.files[idx].base);
             return Ok(Some(GotoDefinitionResponse::Scalar(Location {
                 uri,
-                range: span_to_range(&text, span),
+                range: span_to_range(source, local),
             })));
         }
         // Host symbols jump to the .wscripti entry (PRD §9 feature 3).
