@@ -731,10 +731,10 @@ impl Vm {
     /// The code, the pc and the registers stay in locals here, so that they
     /// are looked up one time and not for each instruction. The borrows
     /// make sure that they stay valid: nothing in this loop can push a
-    /// frame or grow the stack. The frame gets its
-    /// pc back at the one exit, so a fault raised after it has the right
-    /// span. Nothing calls back into the VM from here, so this native frame
-    /// is never held by a nested loop.
+    /// frame or grow the stack. The frame gets its pc back at the one exit,
+    /// so a fault raised after it has the right span. Nothing calls back
+    /// into the VM from here, so this native frame is never held by a nested
+    /// loop.
     fn run_registers<const METERED: bool>(&mut self, transfer: &mut Transfer<METERED>) -> Stop {
         #[cfg(test)]
         {
