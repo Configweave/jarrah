@@ -26,7 +26,7 @@ fn binding() -> int {
     let v = return 12
     v += 1
     v(2)
-    match v { Some(n) => n.x, _ => v.y }
+    match v { Some(_) => 0, _ => v.y }
 }
 
 fn main() -> int {
