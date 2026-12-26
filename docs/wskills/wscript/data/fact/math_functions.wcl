@@ -14,5 +14,7 @@ fact math_functions {
         ["Random",       "`rand() -> float` in [0,1); `rand_range(a, b) -> int` in [a,b)"],
       ]
     }
+    p "`clamp` and `iclamp` treat an upper bound below the lower bound as equal to the lower bound. `clamp` returns NaN if any argument is NaN."
+    p "`rand_range` accepts any two `int` bounds and returns `a` when `b <= a`."
   }
 }
