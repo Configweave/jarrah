@@ -971,7 +971,7 @@ enum Universe {
 }
 
 /// `n` wildcard patterns.
-fn wilds(n: usize) -> impl Iterator<Item = &'static DPat> {
+fn wilds<'p>(n: usize) -> impl Iterator<Item = &'p DPat> {
     std::iter::repeat_n(&DPat::Wild, n)
 }
 
