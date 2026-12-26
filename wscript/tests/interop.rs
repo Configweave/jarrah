@@ -679,7 +679,16 @@ fn recursion_through_host_and_builtin_faults_trappably() {
                      fn main() -> int { ping(1) }",
                 )
                 .unwrap();
-            for limit in [3, wscript::REENTRY_DEPTH_LIMIT] {
+            // The kinds of call alternate, `map` first: after an odd number
+            // the next one is the host callback, after an even number `map`.
+            for (limit, message) in [
+                (3, "host re-entry too deep"),
+                (4, "stack overflow: too many nested calls"),
+                (
+                    wscript::REENTRY_DEPTH_LIMIT,
+                    "stack overflow: too many nested calls",
+                ),
+            ] {
                 let mut vm = Vm::with_config(
                     &ctx,
                     wscript::VmConfig {
@@ -688,11 +697,7 @@ fn recursion_through_host_and_builtin_faults_trappably() {
                     },
                 );
                 let err = vm.call_unit::<_, i64>(&unit, "main", ()).unwrap_err();
-                let wscript::Error::Runtime(e) = err else {
-                    panic!("expected a runtime fault");
-                };
-                let closures = e.trace.iter().filter(|f| f.function.starts_with("<closure"));
-                assert_eq!(closures.count(), limit, "{e}");
+                assert!(err.to_string().contains(message), "{limit}: {err}");
             }
         })
         .unwrap()

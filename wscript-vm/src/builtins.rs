@@ -46,9 +46,7 @@ impl Vm {
                 let Value::Int(def) = args[1] else {
                     return Err(self.fault("FmtQuantity: expected a unit family id"));
                 };
-                Ok(str_value(
-                    &self.fmt_quantity(&args[0], DefId(def as u32))?,
-                ))
+                Ok(str_value(&self.fmt_quantity(&args[0], DefId(def as u32))?))
             }
             Builtin::ValueEq => Ok(Value::Bool(self.value_eq(&args[0], &args[1])?)),
             Builtin::ValueCmp => Ok(Value::Int(self.value_cmp(&args[0], &args[1])?)),
@@ -659,9 +657,7 @@ impl Vm {
                             out.push_str(&self.display_value(&v)?);
                         }
                         None => {
-                            return Err(
-                                self.fault("fmt: more `{}` placeholders than arguments")
-                            );
+                            return Err(self.fault("fmt: more `{}` placeholders than arguments"));
                         }
                     }
                     arg_i += 1;
@@ -679,9 +675,7 @@ impl Vm {
                         Err(e) => return Err(self.fault(format!("fmt: {e}"))),
                     };
                     let Some(v) = args.get(arg_i).cloned() else {
-                        return Err(
-                            self.fault("fmt: more `{}` placeholders than arguments")
-                        );
+                        return Err(self.fault("fmt: more `{}` placeholders than arguments"));
                     };
                     let rendered = self.format_with_spec(&spec, &v)?;
                     out.push_str(&rendered);
@@ -716,11 +710,7 @@ impl Vm {
         let is_prim = matches!(
             l.borrow().first(),
             None | Some(
-                Value::Int(_)
-                    | Value::Float(_)
-                    | Value::Char(_)
-                    | Value::Str(_)
-                    | Value::Bool(_)
+                Value::Int(_) | Value::Float(_) | Value::Char(_) | Value::Str(_) | Value::Bool(_)
             )
         );
         if is_prim {
