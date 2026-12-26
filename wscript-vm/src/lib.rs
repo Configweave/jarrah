@@ -24,7 +24,7 @@ use std::sync::Arc;
 use wscript_core::bytecode::{CallTarget, CompiledUnit, FaultCode, Instr};
 use wscript_core::host::{HostCallable, HostCtx, HostError};
 use wscript_core::registry::{Fingerprint, Registry};
-use wscript_core::value::{Closure, DynObj, Key, Value};
+use wscript_core::value::{Closure, DynObj, Value};
 
 /// The fault types live in `wscript-core` so `HostError` can carry a
 /// script fault across the host boundary (script callbacks); the VM's
