@@ -470,3 +470,110 @@ fn vm_is_reusable_after_fuel_exhaustion() {
     let n: i64 = vm.call_unit(&unit, "add", (1_i64, 2_i64)).unwrap();
     assert_eq!(n, 3);
 }
+
+// ----------------------------------------------------------------- copies
+
+/// What `op` costs with inputs of size `n`, without what it costs to make
+/// the inputs: `s` is a string of `n` bytes, `cs` a list of its characters,
+/// `ss` a list of `n` strings of one byte, and `m` a map of `n` entries.
+fn cost_of(op: &str, n: usize) -> u64 {
+    let setup = format!(
+        "let s = \"{}\"\n\
+         let cs = s.chars()\n\
+         let ss = s.split(\"\")\n\
+         let m: Map[int, int] = #{{}}\n\
+         for i in 0..{n} {{ m[i] = i }}\n",
+        "x".repeat(n)
+    );
+    let ctx = Context::new();
+    let with = cost(&ctx, &format!("fn main() {{\n{setup}let r = {op}\n}}"));
+    let without = cost(&ctx, &format!("fn main() {{\n{setup}}}"));
+    with - without
+}
+
+#[test]
+fn copies_charge_per_byte_and_element() {
+    // Fuel for each byte or element of the input. An operation that visits
+    // the values as well pays for that too.
+    let cases = [
+        ("s + s", 2),
+        ("str(s)", 1),
+        ("fmt(\"{}\", s)", 1),
+        ("s.replace(\"x\", \"yy\")", 2),
+        ("s.replace(\"y\", \"\")", 1),
+        ("s.repeat(3)", 3),
+        ("\"\".pad_left(s.len(), \"x\")", 1),
+        ("s.trim()", 1),
+        ("s.to_upper()", 1),
+        ("s.slice(0, s.len())", 1),
+        ("s.slice(0, 1)", 0),
+        ("s.chars()", 1),
+        ("s.split(\"\")", 2),
+        ("s.split(\",\")", 1),
+        ("ss.join(\"\")", 2),
+        ("ss.join(\"--\")", 4),
+        ("cs.concat(cs)", 2),
+        ("cs.slice(0, cs.len())", 1),
+        ("cs.clone()", 1),
+        ("cs.contains('y')", 2),
+        ("m.keys()", 1),
+        ("m.values()", 1),
+        ("m.clone()", 2),
+        // Only read.
+        ("s.len()", 0),
+        ("s == s", 0),
+        ("s.contains(\"y\")", 0),
+        ("cs.len()", 0),
+    ];
+    for (op, per_unit) in cases {
+        let (small, large) = (cost_of(op, 100), cost_of(op, 300));
+        assert_eq!(
+            large - small,
+            200 * per_unit,
+            "`{op}` costs {small} at size 100 and {large} at size 300"
+        );
+    }
+}
+
+#[test]
+fn a_format_spec_charges_the_width_and_the_precision() {
+    let ctx = Context::new();
+    let fmt = |spec: &str| {
+        cost(
+            &ctx,
+            &format!("fn main() {{ let s = fmt(\"{{:{spec}}}\", 1.5) }}"),
+        )
+    };
+    assert_eq!(fmt("300") - fmt("100"), 200);
+    assert_eq!(fmt(".300") - fmt(".100"), 200);
+}
+
+/// Run `body` with a tank that pays for its instructions many times over,
+/// but not for the data that it makes.
+fn exhausts(body: &str) {
+    let ctx = Context::new();
+    let unit = ctx.compile(&format!("fn main() {{\n{body}\n}}")).unwrap();
+    let mut vm = Vm::new(&ctx);
+    vm.set_fuel(Some(100_000));
+    let err = vm.call_values(&unit, "main", vec![]).expect_err(body);
+    assert!(err.to_string().contains("fuel exhausted"), "{body}: {err}");
+    assert_eq!(vm.fuel(), Some(0));
+}
+
+#[test]
+fn doubling_a_string_or_a_list_exhausts_the_tank() {
+    exhausts("let s = \"x\"\nfor i in 0..20 { s = s + s }");
+    exhausts("let s = \"x\"\nfor i in 0..20 { s = s.replace(\"x\", \"xx\") }");
+    exhausts("let s = [1]\nfor i in 0..20 { s = s.concat(s) }");
+}
+
+#[test]
+fn sorting_charges_n_log_n() {
+    // 2^10 elements take 11 levels and 2^12 take 13, whatever their order.
+    let sort = |n: usize| {
+        let source = |sort| format!("fn main() {{ let xs = \"x\".repeat({n}).chars(){sort} }}");
+        let ctx = Context::new();
+        cost(&ctx, &source("\nxs.sort()")) - cost(&ctx, &source(""))
+    };
+    assert_eq!(sort(1 << 12) - sort(1 << 10), (13 << 12) - (11 << 10));
+}

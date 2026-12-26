@@ -31,6 +31,7 @@ use std::rc::Rc;
 use wscript_core::defs::{DefId, DefTable, VariantKind};
 use wscript_core::value::{Key, MAX_VALUE_DEPTH, Value};
 
+use crate::memory::{ENTRY_BYTES, OBJECT_BYTES, VALUE_BYTES};
 use crate::{RuntimeError, Vm};
 
 /// Shared fault message prefix for all depth-limit faults (asserted by
@@ -291,6 +292,7 @@ impl Vm {
         Ok(match v {
             Value::List(items) => {
                 let items = items.borrow();
+                self.hold(OBJECT_BYTES + items.len() * VALUE_BYTES)?;
                 let mut out = Vec::with_capacity(items.len());
                 for x in items.iter() {
                     out.push(self.deep_clone_at(x, depth + 1)?);
@@ -300,6 +302,7 @@ impl Vm {
             }
             Value::Map(entries) => {
                 let entries = entries.borrow();
+                self.hold(OBJECT_BYTES + entries.len() * ENTRY_BYTES)?;
                 let mut out = std::collections::BTreeMap::new();
                 for (k, x) in entries.iter() {
                     out.insert(k.clone(), self.deep_clone_at(x, depth + 1)?);
@@ -309,6 +312,7 @@ impl Vm {
             }
             Value::Struct(s) => {
                 let fields = s.fields.borrow();
+                self.hold(OBJECT_BYTES + fields.len() * VALUE_BYTES)?;
                 let mut out = Vec::with_capacity(fields.len());
                 for x in fields.iter() {
                     out.push(self.deep_clone_at(x, depth + 1)?);
@@ -318,6 +322,7 @@ impl Vm {
             }
             Value::Enum(e) => {
                 let fields = e.fields.borrow();
+                self.hold(OBJECT_BYTES + fields.len() * VALUE_BYTES)?;
                 let mut out = Vec::with_capacity(fields.len());
                 for x in fields.iter() {
                     out.push(self.deep_clone_at(x, depth + 1)?);
@@ -368,6 +373,7 @@ impl Vm {
             return Err(self.fault(DEPTH_FAULT));
         }
         self.charge_structural()?;
+        self.check_room(out.capacity())?;
         // Custom Display impls take priority for nominal types.
         let custom = match v {
             Value::Struct(s) => self.impls_of(unit).display.get(&s.def.0).copied(),
@@ -410,6 +416,10 @@ impl Vm {
                 Ok(())
             }
             other => {
+                if let Value::Str(s) = other {
+                    self.charge_fuel(s.len())?;
+                    self.check_room(out.capacity().saturating_add(s.len()))?;
+                }
                 out.push_str(&other_display(other, self.defs_of(unit), nested));
                 Ok(())
             }
@@ -426,8 +436,15 @@ impl Vm {
         out: &mut String,
         depth: usize,
     ) -> Result<(), RuntimeError> {
-        match self.call_proto_nested(unit, proto, vec![v.clone()], depth)? {
+        // The script code runs with the text so far in memory.
+        let held = self.held();
+        self.hold(out.capacity())?;
+        let r = self.call_proto_nested(unit, proto, vec![v.clone()], depth)?;
+        self.set_held(held);
+        match r {
             Value::Str(s) => {
+                self.charge_fuel(s.len())?;
+                self.check_room(out.capacity().saturating_add(s.len()))?;
                 out.push_str(&s);
                 Ok(())
             }
