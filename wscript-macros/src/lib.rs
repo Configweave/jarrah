@@ -176,6 +176,7 @@ fn expand_struct(
                 v: #core::value::Value,
                 defs: &#core::defs::DefTable,
             ) -> ::std::result::Result<Self, #core::host::HostError> {
+                let _level = #core::host::ConversionLevel::enter()?;
                 let id = #core::host::lookup_def::<#ident>(defs)?;
                 match &v {
                     #core::value::Value::Struct(s) if s.def == id => {
@@ -204,6 +205,7 @@ fn expand_struct(
                 self,
                 defs: &#core::defs::DefTable,
             ) -> ::std::result::Result<#core::value::Value, #core::host::HostError> {
+                let _level = #core::host::ConversionLevel::enter()?;
                 let id = #core::host::lookup_def::<#ident>(defs)?;
                 ::std::result::Result::Ok(#core::value::Value::new_struct(
                     id,
@@ -350,6 +352,7 @@ fn expand_enum(
                 v: #core::value::Value,
                 defs: &#core::defs::DefTable,
             ) -> ::std::result::Result<Self, #core::host::HostError> {
+                let _level = #core::host::ConversionLevel::enter()?;
                 let id = #core::host::lookup_def::<#ident>(defs)?;
                 match &v {
                     #core::value::Value::Enum(e) if e.def == id => match e.tag {
@@ -370,6 +373,7 @@ fn expand_enum(
                 self,
                 defs: &#core::defs::DefTable,
             ) -> ::std::result::Result<#core::value::Value, #core::host::HostError> {
+                let _level = #core::host::ConversionLevel::enter()?;
                 let id = #core::host::lookup_def::<#ident>(defs)?;
                 let (tag, fields) = match self {
                     #(#into_arms)*

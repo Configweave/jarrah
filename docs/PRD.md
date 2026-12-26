@@ -267,6 +267,7 @@ m.ty::<Pane>()
 
 - `FromValue` / `IntoValue` traits, implemented for primitives, `String`, `Vec`, `HashMap`, `Option`, `Result`, tuples (for multi-arg calls), and derived types.
 - Script `Result`/`Option` ↔ Rust `Result`/`Option` map structurally, so `?` composes across the boundary in both directions.
+- Nesting is limited in both directions (`MAX_CONVERSION_DEPTH`): a cyclic or very deep value gives a `HostError`, never a native stack overflow.
 
 ### 6.4 Calling script from Rust
 

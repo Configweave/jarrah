@@ -5,8 +5,10 @@
 //! types can locate their registered definition (by Rust `TypeId`) in
 //! whatever context the value crosses.
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::fmt;
+use std::marker::PhantomData;
 use std::rc::Rc;
 
 use crate::defs::{DEF_OPTION, DEF_RESULT, DefTable, TAG_ERR, TAG_NONE, TAG_OK, TAG_SOME};
@@ -98,6 +100,52 @@ where
 {
     fn call(&self, ctx: &mut dyn HostCtx, args: Vec<Value>) -> Result<Value, HostError> {
         self(ctx, args)
+    }
+}
+
+/// How deep conversions between script and Rust values can be nested. Each
+/// container (`Vec`, `HashMap`, `Option`, `Result`) and each
+/// `#[derive(Script)]` data type counts as one level, so one level of a
+/// `json::Value::List` counts as two: the enum and its `Vec`.
+///
+/// Script values can be cyclic or arbitrarily deep, and a conversion
+/// recurses natively, so without a limit it would overflow the stack. The
+/// limit is higher than [`MAX_VALUE_DEPTH`](crate::value::MAX_VALUE_DEPTH)
+/// because every document that the std parsers accept has to convert: 128
+/// nested XML elements with repeated names take four levels each.
+pub const MAX_CONVERSION_DEPTH: usize = 640;
+
+thread_local! {
+    static CONVERSION_DEPTH: Cell<usize> = const { Cell::new(0) };
+}
+
+/// One level of a running conversion; dropping it leaves the level.
+#[must_use = "the level ends when this is dropped"]
+pub struct ConversionLevel(PhantomData<*const ()>);
+
+impl ConversionLevel {
+    /// Enter one more level, or fail when [`MAX_CONVERSION_DEPTH`] levels
+    /// are active on this thread. The conversions of this crate and of
+    /// `#[derive(Script)]` call it. A hand-written [`FromValue`] or
+    /// [`IntoValue`] needs it only when it recurses without going through
+    /// one of those. The counter is per thread, not a parameter, so that
+    /// the signatures of the traits do not carry it.
+    pub fn enter() -> Result<ConversionLevel, HostError> {
+        CONVERSION_DEPTH.with(|depth| {
+            if depth.get() >= MAX_CONVERSION_DEPTH {
+                return Err(HostError::msg(
+                    "value nesting too deep to convert at the host boundary (cyclic value?)",
+                ));
+            }
+            depth.set(depth.get() + 1);
+            Ok(ConversionLevel(PhantomData))
+        })
+    }
+}
+
+impl Drop for ConversionLevel {
+    fn drop(&mut self) {
+        CONVERSION_DEPTH.with(|depth| depth.set(depth.get() - 1));
     }
 }
 
@@ -260,11 +308,15 @@ impl<T: FromValue> FromValue for Vec<T> {
     fn from_value(v: Value, defs: &DefTable) -> Result<Self, HostError> {
         match v {
             Value::List(items) => {
+                let _level = ConversionLevel::enter()?;
                 let items = items.borrow();
-                items
-                    .iter()
-                    .map(|v| T::from_value(v.clone(), defs))
-                    .collect()
+                // A loop, not `collect`: its frames would add to the stack
+                // that each level of nesting takes.
+                let mut out = Vec::with_capacity(items.len());
+                for v in items.iter() {
+                    out.push(T::from_value(v.clone(), defs)?);
+                }
+                Ok(out)
             }
             other => Err(type_mismatch("List", &other)),
         }
@@ -273,9 +325,12 @@ impl<T: FromValue> FromValue for Vec<T> {
 
 impl<T: IntoValue> IntoValue for Vec<T> {
     fn into_value(self, defs: &DefTable) -> Result<Value, HostError> {
-        let items: Result<Vec<Value>, HostError> =
-            self.into_iter().map(|x| x.into_value(defs)).collect();
-        Ok(Value::new_list(items?))
+        let _level = ConversionLevel::enter()?;
+        let mut items = Vec::with_capacity(self.len());
+        for x in self {
+            items.push(x.into_value(defs)?);
+        }
+        Ok(Value::new_list(items))
     }
 }
 
@@ -286,6 +341,7 @@ impl<T: FromValue> FromValue for Option<T> {
                 if e.tag == TAG_NONE {
                     Ok(None)
                 } else {
+                    let _level = ConversionLevel::enter()?;
                     let payload = e.fields.borrow()[0].clone();
                     Ok(Some(T::from_value(payload, defs)?))
                 }
@@ -297,6 +353,7 @@ impl<T: FromValue> FromValue for Option<T> {
 
 impl<T: IntoValue> IntoValue for Option<T> {
     fn into_value(self, defs: &DefTable) -> Result<Value, HostError> {
+        let _level = ConversionLevel::enter()?;
         match self {
             None => Ok(Value::new_enum(DEF_OPTION, TAG_NONE, vec![])),
             Some(x) => Ok(Value::new_enum(
@@ -312,6 +369,7 @@ impl<T: FromValue, E: FromValue> FromValue for Result<T, E> {
     fn from_value(v: Value, defs: &DefTable) -> Result<Self, HostError> {
         match &v {
             Value::Enum(e) if e.def == DEF_RESULT => {
+                let _level = ConversionLevel::enter()?;
                 let payload = e.fields.borrow()[0].clone();
                 if e.tag == TAG_OK {
                     Ok(Ok(T::from_value(payload, defs)?))
@@ -326,6 +384,7 @@ impl<T: FromValue, E: FromValue> FromValue for Result<T, E> {
 
 impl<T: IntoValue, E: IntoValue> IntoValue for Result<T, E> {
     fn into_value(self, defs: &DefTable) -> Result<Value, HostError> {
+        let _level = ConversionLevel::enter()?;
         match self {
             Ok(x) => Ok(Value::new_enum(
                 DEF_RESULT,
@@ -375,16 +434,18 @@ where
 {
     fn from_value(v: Value, defs: &DefTable) -> Result<Self, HostError> {
         match v {
-            Value::Map(entries) => entries
-                .borrow()
-                .iter()
-                .map(|(k, v)| {
-                    Ok((
+            Value::Map(entries) => {
+                let _level = ConversionLevel::enter()?;
+                let entries = entries.borrow();
+                let mut out = Self::with_capacity_and_hasher(entries.len(), S::default());
+                for (k, v) in entries.iter() {
+                    out.insert(
                         K::from_key(k.clone(), defs)?,
                         V::from_value(v.clone(), defs)?,
-                    ))
-                })
-                .collect(),
+                    );
+                }
+                Ok(out)
+            }
             other => Err(type_mismatch("Map", &other)),
         }
     }
@@ -397,6 +458,7 @@ where
     S: std::hash::BuildHasher,
 {
     fn into_value(self, defs: &DefTable) -> Result<Value, HostError> {
+        let _level = ConversionLevel::enter()?;
         let mut out = BTreeMap::new();
         for (k, v) in self {
             out.insert(k.into_key(defs)?, v.into_value(defs)?);
