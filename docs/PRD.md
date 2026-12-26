@@ -306,7 +306,7 @@ Every module is opt-in at embed time (capability-style — nothing ambient) and 
 
 **Shared dynamic `Value` type:** json/toml/xml all parse into one stdlib `Value` enum (`Null`, `Bool`, `Int`, `Float`, `String`, `List`, `Map`) so formats compose (parse JSON, emit TOML). It is the *one* dynamically-typed escape hatch in the language; accessors return `Option`/`Result` (`v.get("key")`, `v.as_int()`).
 
-**Known wart (decided, not open):** XML doesn't fit a JSON-shaped value model. Convention: attributes under an `"@attrs"` map key, text content under `"#text"`, repeated child elements collapse to lists. Document it prominently; do not invent a second value type for XML.
+**Known wart (decided, not open):** XML doesn't fit a JSON-shaped value model. Convention: attributes under an `"@attrs"` map key, text content under `"#text"`, repeated child elements collapse to lists. Document it prominently; do not invent a second value type for XML. `parse` and `to_string` return an `Err` for a document or a name that is not correct XML, and for elements nested deeper than 128 levels.
 
 ---
 

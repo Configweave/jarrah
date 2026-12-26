@@ -15,7 +15,12 @@
 //! - comments and processing instructions are dropped.
 //!
 //! Serialization inverts the convention; the top level must be a map with
-//! exactly one (root) key.
+//! exactly one (root) key, and that key must give exactly one element.
+//!
+//! Both directions return an `Err` for elements nested deeper than
+//! [`MAX_DEPTH`] and for names that XML does not allow. Parsing also rejects
+//! an element that is not closed, a second root element, and text outside
+//! the root element.
 
 use std::collections::HashMap;
 
@@ -25,22 +30,79 @@ use wscript_core::Module;
 
 use crate::value::DynValue;
 
+/// How deep elements can be nested; the root element is level 1. The reader
+/// and the writer recurse once per level, and the text can come from outside,
+/// so without a limit a document could overflow the native stack.
+/// `serde_json` has the same limit for JSON.
+const MAX_DEPTH: usize = 128;
+
 struct Element {
     attrs: Vec<(String, String)>,
     children: Vec<(String, Element)>,
     text: String,
 }
 
-fn parse_children(reader: &mut Reader<&[u8]>, parent: &mut Element) -> Result<(), String> {
+fn check_depth(depth: usize) -> Result<(), String> {
+    if depth > MAX_DEPTH {
+        return Err(format!("XML elements are nested deeper than {MAX_DEPTH}"));
+    }
+    Ok(())
+}
+
+/// The `Name` production of XML 1.0 (fifth edition).
+fn is_xml_name(name: &str) -> bool {
+    fn is_start(c: char) -> bool {
+        matches!(c,
+            ':' | '_' | 'A'..='Z' | 'a'..='z'
+            | '\u{C0}'..='\u{D6}' | '\u{D8}'..='\u{F6}' | '\u{F8}'..='\u{2FF}'
+            | '\u{370}'..='\u{37D}' | '\u{37F}'..='\u{1FFF}'
+            | '\u{200C}'..='\u{200D}' | '\u{2070}'..='\u{218F}'
+            | '\u{2C00}'..='\u{2FEF}' | '\u{3001}'..='\u{D7FF}'
+            | '\u{F900}'..='\u{FDCF}' | '\u{FDF0}'..='\u{FFFD}'
+            | '\u{10000}'..='\u{EFFFF}')
+    }
+    fn is_rest(c: char) -> bool {
+        is_start(c)
+            || matches!(c,
+                '-' | '.' | '0'..='9' | '\u{B7}'
+                | '\u{300}'..='\u{36F}' | '\u{203F}'..='\u{2040}')
+    }
+    let mut chars = name.chars();
+    chars.next().is_some_and(is_start) && chars.all(is_rest)
+}
+
+/// `kind` is `element` or `attribute`, for the message.
+fn check_name(kind: &str, name: &str) -> Result<(), String> {
+    if is_xml_name(name) {
+        Ok(())
+    } else {
+        Err(format!("{name:?} is not a valid XML {kind} name"))
+    }
+}
+
+/// Read the content of `parent` up to its end tag. `open` is the name of
+/// `parent`, or `None` for the document itself, and `depth` is its level.
+fn parse_children(
+    reader: &mut Reader<&[u8]>,
+    parent: &mut Element,
+    open: Option<&str>,
+    depth: usize,
+) -> Result<(), String> {
     loop {
-        match reader.read_event().map_err(|e| e.to_string())? {
+        let event = reader.read_event().map_err(|e| e.to_string())?;
+        if open.is_none() {
+            check_outside_root(&event, parent)?;
+        }
+        match event {
             Event::Start(start) => {
+                check_depth(depth + 1)?;
                 let name = start.name().as_ref().to_owned();
                 let mut child = element_from_start(&start)?;
-                parse_children(reader, &mut child)?;
+                parse_children(reader, &mut child, Some(&name), depth + 1)?;
                 parent.children.push((name, child));
             }
             Event::Empty(start) => {
+                check_depth(depth + 1)?;
                 let name = start.name().as_ref().to_owned();
                 let child = element_from_start(&start)?;
                 parent.children.push((name, child));
@@ -58,18 +120,48 @@ fn parse_children(reader: &mut Reader<&[u8]>, parent: &mut Element) -> Result<()
             Event::CData(c) => {
                 parent.text.push_str(&c);
             }
+            // The reader itself rejects an end tag that does not match.
             Event::End(_) => return Ok(()),
-            Event::Eof => return Ok(()),
+            Event::Eof => {
+                return match open {
+                    Some(name) => Err(format!("element `{name}` is not closed")),
+                    None => Ok(()),
+                };
+            }
             // Comments, PIs, decls and doctypes are dropped (documented).
             _ => {}
         }
     }
 }
 
+/// Outside the root element, a document has only whitespace and markup that
+/// is dropped, and it has one root element.
+fn check_outside_root(event: &Event, doc: &Element) -> Result<(), String> {
+    match event {
+        Event::Start(start) | Event::Empty(start) if !doc.children.is_empty() => Err(format!(
+            "document has a second root element `{}`",
+            start.name().as_ref()
+        )),
+        Event::Text(t)
+            if t.xml10_content()
+                .chars()
+                .all(|c| matches!(c, ' ' | '\t' | '\r' | '\n')) =>
+        {
+            Ok(())
+        }
+        Event::Text(_) | Event::GeneralRef(_) | Event::CData(_) => {
+            Err("document has text outside the root element".into())
+        }
+        _ => Ok(()),
+    }
+}
+
 fn element_from_start(start: &quick_xml::events::BytesStart) -> Result<Element, String> {
+    check_name("element", start.name().as_ref())?;
     let mut attrs = Vec::new();
     for attr in start.attributes() {
         let attr = attr.map_err(|e| e.to_string())?;
+        check_name("attribute", attr.key.as_ref())?;
         attrs.push((
             attr.key.as_ref().to_owned(),
             attr.normalized_value(XmlVersion::Implicit1_0)
@@ -131,13 +223,14 @@ fn xml_to_value(s: &str) -> Result<DynValue, String> {
     // No `trim_text`: it trims each Text event, and an entity reference
     // splits a text run into several, so `x &amp; y` would come back as
     // `x&y`. `element_to_value` trims the assembled run instead.
-    let mut reader = Reader::from_str(s);
+    // The reader gives a byte order mark as text, which is not allowed there.
+    let mut reader = Reader::from_str(s.strip_prefix('\u{FEFF}').unwrap_or(s));
     let mut doc = Element {
         attrs: Vec::new(),
         children: Vec::new(),
         text: String::new(),
     };
-    parse_children(&mut reader, &mut doc)?;
+    parse_children(&mut reader, &mut doc, None, 0)?;
     let Some((name, root)) = doc.children.first() else {
         return Err("document has no root element".into());
     };
@@ -170,6 +263,22 @@ fn scalar_text(v: &DynValue) -> Option<String> {
     }
 }
 
+/// The elements that `v` stands for under one name: a list gives one for each
+/// item, and a list in a list is flattened. It uses no recursion, so only
+/// [`MAX_DEPTH`] limits how deep the writer recurses.
+fn elements(v: &DynValue) -> Vec<&DynValue> {
+    let mut found = Vec::new();
+    let mut pending = vec![v];
+    while let Some(v) = pending.pop() {
+        match v {
+            DynValue::List(items) => pending.extend(items.iter().rev()),
+            element => found.push(element),
+        }
+    }
+    found
+}
+
+/// Write one element. `v` is not a list: see [`elements`].
 fn write_element(
     name: &str,
     v: &DynValue,
@@ -177,6 +286,8 @@ fn write_element(
     indent: usize,
     pretty: bool,
 ) -> Result<(), String> {
+    check_depth(indent + 1)?;
+    check_name("element", name)?;
     let pad = if pretty {
         "  ".repeat(indent)
     } else {
@@ -184,12 +295,6 @@ fn write_element(
     };
     let nl = if pretty { "\n" } else { "" };
     match v {
-        DynValue::List(items) => {
-            for item in items {
-                write_element(name, item, out, indent, pretty)?;
-            }
-            Ok(())
-        }
         DynValue::Map(entries) => {
             out.push_str(&pad);
             out.push('<');
@@ -198,6 +303,7 @@ fn write_element(
                 let mut keys: Vec<&String> = attrs.keys().collect();
                 keys.sort();
                 for k in keys {
+                    check_name("attribute", k)?;
                     let text = scalar_text(&attrs[k])
                         .ok_or_else(|| format!("attribute `{k}` must be a scalar"))?;
                     out.push(' ');
@@ -225,7 +331,9 @@ fn write_element(
             if !keys.is_empty() {
                 out.push_str(nl);
                 for k in keys {
-                    write_element(k, &entries[k], out, indent + 1, pretty)?;
+                    for element in elements(&entries[k]) {
+                        write_element(k, element, out, indent + 1, pretty)?;
+                    }
                 }
                 out.push_str(&pad);
             }
@@ -268,6 +376,13 @@ fn value_to_xml(v: &DynValue, pretty: bool) -> Result<String, String> {
         ));
     }
     let (name, root) = entries.iter().next().unwrap();
+    let roots = elements(root);
+    let [root] = roots[..] else {
+        return Err(format!(
+            "XML documents need exactly one root element, `{name}` is a list of {}",
+            roots.len()
+        ));
+    };
     let mut out = String::new();
     write_element(name, root, &mut out, 0, pretty)?;
     if !pretty && out.ends_with('\n') {
