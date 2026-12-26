@@ -155,7 +155,14 @@ by the checker. _Avoid_: "header", "stub".
 
 **Compiled unit** — the output of compilation and everything a VM needs to run:
 protos, constants, def table, vtables, impl maps. `Send + Sync` by construction
-(no `Rc`), so one compilation can feed many per-thread VMs.
+(no `Rc`), so one compilation can feed many per-thread VMs. Proto and vtable
+numbers mean something only inside their unit, so a closure or `dyn` value carries
+the id of the unit that made it and a call switches to that unit.
+
+**Registry fingerprint** (`Registry::fingerprint`) — a hash of each host function
+and host type in registration order, stored in each compiled unit. A VM refuses a
+unit whose fingerprint its own does not begin with. Contexts built by the same
+registrations have the same fingerprint. _Avoid_: "registry id" — it does not name one registry.
 
 **Proto** (`FnProto`) — a compiled function body: code, a span per instruction,
 parameter count, total register-file size (`n_regs`) and its capture sources.
@@ -278,7 +285,8 @@ answers only "what has the host registered?". Cheap to clone; `analyze`,
 the benchmarks — builds one instead of reassembling the pipeline.
 
 **Resolver** (`SourceResolver`) — how a `use` is turned into source text.
-`FsResolver` searches the importing file's directory then the **source roots**;
+`FsResolver` searches the importing file's directory then the **source roots**,
+and loads only script files below the entry file's directory or a source root;
 `NoImports` refuses everything; a host may supply its own.
 
 ---
@@ -288,7 +296,7 @@ the benchmarks — builds one instead of reassembling the pipeline.
 **Manifest** (`wscript.toml`) — project configuration: source roots for import
 resolution, and interface files to typecheck against.
 
-**Source roots** — directories an import is resolved against.
+**Source roots** — directories an import is resolved against, and may load from.
 
 **Project** — what the CLI derives from a path on disk: the **session** to
 compile with, plus the `.wscripti` indexes for goto-definition. Built by

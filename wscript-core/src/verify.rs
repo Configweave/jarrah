@@ -365,6 +365,7 @@ mod tests {
     fn unit(n_regs: u16, code: Vec<Instr>) -> CompiledUnit {
         CompiledUnit {
             id: 0,
+            registry: Default::default(),
             protos: vec![FnProto {
                 name: "main".into(),
                 n_params: 0,
