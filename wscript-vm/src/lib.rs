@@ -209,6 +209,9 @@ pub struct Vm {
     base_defs: wscript_core::defs::DefTable,
     /// Returned by [`Vm::unit_impls`] when no unit is loaded.
     no_impls: wscript_core::bytecode::ImplMaps,
+    /// How often a dispatch loop looked up the code of a frame.
+    #[cfg(test)]
+    frame_loads: usize,
 }
 
 /// Default for [`VmConfig::reentry_depth`]. Each level holds a full nested
@@ -231,6 +234,25 @@ pub const DEFAULT_CALL_DEPTH_LIMIT: usize = 10_000;
 
 /// Fault message for recursion past either limit.
 const STACK_OVERFLOW: &str = "stack overflow: too many nested calls";
+
+/// `*slot = Value::$variant(v)` for a primitive.
+///
+/// It writes the tag and the payload straight into the slot. An assignment
+/// builds the whole [`Value`] in a temporary first, and the CPU then waits
+/// for the parts of it to be stored before it can copy them: that wait took
+/// more time than all the rest of most instructions.
+macro_rules! set_primitive {
+    ($slot:expr, $variant:ident, $v:expr) => {{
+        let slot: &mut Value = $slot;
+        if let Value::$variant(old) = slot {
+            *old = $v;
+        } else {
+            release_register(slot);
+            // The slot owns nothing now, so there is nothing to drop.
+            std::mem::forget(std::mem::replace(slot, Value::$variant($v)));
+        }
+    }};
+}
 
 impl Vm {
     /// Build a VM against `registry`, configured by `config`.
@@ -258,6 +280,8 @@ impl Vm {
             out: config.out,
             base_defs: registry.defs.clone(),
             no_impls: wscript_core::bytecode::ImplMaps::default(),
+            #[cfg(test)]
+            frame_loads: 0,
         }
     }
 
@@ -477,8 +501,7 @@ impl Vm {
             }
             Args::Stack { at, n } => {
                 for i in 0..n {
-                    let v = self.stack[at + i].clone();
-                    self.stack[base + i] = v;
+                    copy_register(&mut self.stack, base + i, at + i);
                 }
             }
         }
@@ -610,17 +633,14 @@ impl Vm {
         expected: &str,
         found: &Value,
     ) -> Result<T, RuntimeError> {
-        Err(self.fault(format!(
-            "type confusion: expected {expected}, found {}",
-            found.kind_name()
-        )))
+        Err(self.fault(type_confusion_message(expected, found)))
     }
 
     /// Like [`Vm::type_confusion`], for an operation on the wrong kind.
     #[cold]
     #[inline(never)]
     fn confused_op<T>(&self, op: &str, found: &Value) -> Result<T, RuntimeError> {
-        Err(self.fault(format!("type confusion: {op} on {}", found.kind_name())))
+        Err(self.fault(confused_op_message(op, found)))
     }
 
     pub(crate) fn fault(&self, message: impl Into<String>) -> RuntimeError {
@@ -705,6 +725,272 @@ impl Vm {
         }
     }
 
+    /// Run instructions of the topmost frame that need only its code, its
+    /// constants and its registers, until one that needs more.
+    ///
+    /// The code, the pc and the registers stay in locals here, so that they
+    /// are looked up one time and not for each instruction. The borrows
+    /// make sure that they stay valid: nothing in this loop can push a
+    /// frame or grow the stack. The frame gets its
+    /// pc back at the one exit, so a fault raised after it has the right
+    /// span. Nothing calls back into the VM from here, so this native frame
+    /// is never held by a nested loop.
+    fn run_registers<const METERED: bool>(&mut self, transfer: &mut Transfer<METERED>) -> Stop {
+        #[cfg(test)]
+        {
+            self.frame_loads += 1;
+        }
+        let unit = &self.units[self.cur_unit];
+        let frame = self.frames.last_mut().unwrap();
+        let proto = &unit.unit.protos[frame.proto as usize];
+        let code = proto.code.as_slice();
+        let regs = &mut self.stack[frame.base..frame.base + proto.n_regs as usize];
+        let mut pc = frame.pc;
+
+        let stop = 'run: loop {
+            macro_rules! reg {
+                ($r:expr) => {
+                    regs[$r as usize]
+                };
+            }
+            macro_rules! ok {
+                ($result:expr) => {
+                    match $result {
+                        Ok(v) => v,
+                        Err(stop) => break 'run stop,
+                    }
+                };
+            }
+            macro_rules! operand {
+                ($r:expr, $variant:ident, $what:literal) => {
+                    match &reg!($r) {
+                        Value::$variant(x) => x,
+                        other => break 'run Stop::type_confusion($what, other),
+                    }
+                };
+            }
+            macro_rules! set {
+                ($dst:expr, $variant:ident, $v:expr) => {
+                    set_primitive!(&mut reg!($dst), $variant, $v)
+                };
+            }
+            // `dst = $wrap(a op b)` on two operands of one kind.
+            macro_rules! binary {
+                ($dst:expr, $a:expr, $b:expr, $variant:ident, $what:literal,
+                 $wrap:ident, |$x:ident, $y:ident| $result:expr) => {{
+                    let $x = operand!($a, $variant, $what);
+                    let $y = operand!($b, $variant, $what);
+                    let v = $result;
+                    set!($dst, $wrap, v);
+                }};
+            }
+            macro_rules! jump {
+                ($off:expr) => {
+                    match transfer.jump(pc, $off) {
+                        Some(target) => pc = target,
+                        None => break 'run Stop::Exhausted,
+                    }
+                };
+            }
+
+            // Past the end of the code a function returns unit.
+            let instr = code.get(pc).copied().unwrap_or(Instr::RetUnit);
+            // The one pc movement that is not a transfer, and the unit that
+            // the length of a block is measured in.
+            pc += 1;
+
+            match instr {
+                Instr::Nop => {}
+                Instr::LoadConst { dst, k } => {
+                    copy_value(&mut reg!(dst), &unit.consts[k as usize]);
+                }
+                Instr::LoadUnit { dst } => reg!(dst) = Value::Unit,
+                Instr::LoadBool { dst, v } => set!(dst, Bool, v),
+                Instr::LoadInt { dst, v } => set!(dst, Int, v as i64),
+                Instr::Move { dst, src } => copy_register(regs, dst as usize, src as usize),
+
+                Instr::AddI { dst, a, b } => {
+                    binary!(dst, a, b, Int, "int", Int, |x, y| x.wrapping_add(*y));
+                }
+                Instr::SubI { dst, a, b } => {
+                    binary!(dst, a, b, Int, "int", Int, |x, y| x.wrapping_sub(*y));
+                }
+                Instr::MulI { dst, a, b } => {
+                    binary!(dst, a, b, Int, "int", Int, |x, y| x.wrapping_mul(*y));
+                }
+                Instr::DivI { dst, a, b } => {
+                    if *operand!(b, Int, "int") == 0 {
+                        break 'run Stop::Fault("division by zero".into());
+                    }
+                    binary!(dst, a, b, Int, "int", Int, |x, y| x.wrapping_div(*y));
+                }
+                Instr::RemI { dst, a, b } => {
+                    if *operand!(b, Int, "int") == 0 {
+                        break 'run Stop::Fault("remainder by zero".into());
+                    }
+                    binary!(dst, a, b, Int, "int", Int, |x, y| x.wrapping_rem(*y));
+                }
+                Instr::NegI { dst, src } => {
+                    let v = operand!(src, Int, "int").wrapping_neg();
+                    set!(dst, Int, v);
+                }
+
+                Instr::AddF { dst, a, b } => {
+                    binary!(dst, a, b, Float, "float", Float, |x, y| x + y);
+                }
+                Instr::SubF { dst, a, b } => {
+                    binary!(dst, a, b, Float, "float", Float, |x, y| x - y);
+                }
+                Instr::MulF { dst, a, b } => {
+                    binary!(dst, a, b, Float, "float", Float, |x, y| x * y);
+                }
+                Instr::DivF { dst, a, b } => {
+                    binary!(dst, a, b, Float, "float", Float, |x, y| x / y);
+                }
+                Instr::RemF { dst, a, b } => {
+                    binary!(dst, a, b, Float, "float", Float, |x, y| x % y);
+                }
+                Instr::NegF { dst, src } => {
+                    let v = -*operand!(src, Float, "float");
+                    set!(dst, Float, v);
+                }
+
+                Instr::Not { dst, src } => {
+                    let v = !*operand!(src, Bool, "bool");
+                    set!(dst, Bool, v);
+                }
+
+                Instr::EqI { dst, a, b } => {
+                    binary!(dst, a, b, Int, "int", Bool, |x, y| x == y);
+                }
+                Instr::EqF { dst, a, b } => {
+                    binary!(dst, a, b, Float, "float", Bool, |x, y| x == y);
+                }
+                Instr::EqBool { dst, a, b } => {
+                    binary!(dst, a, b, Bool, "bool", Bool, |x, y| x == y);
+                }
+                Instr::EqChar { dst, a, b } => {
+                    binary!(dst, a, b, Char, "char", Bool, |x, y| x == y);
+                }
+                Instr::EqStr { dst, a, b } => {
+                    binary!(dst, a, b, Str, "string", Bool, |x, y| x == y);
+                }
+                Instr::LtI { dst, a, b } => {
+                    binary!(dst, a, b, Int, "int", Bool, |x, y| x < y);
+                }
+                Instr::LeI { dst, a, b } => {
+                    binary!(dst, a, b, Int, "int", Bool, |x, y| x <= y);
+                }
+                Instr::LtF { dst, a, b } => {
+                    binary!(dst, a, b, Float, "float", Bool, |x, y| x < y);
+                }
+                Instr::LeF { dst, a, b } => {
+                    binary!(dst, a, b, Float, "float", Bool, |x, y| x <= y);
+                }
+                Instr::LtChar { dst, a, b } => {
+                    binary!(dst, a, b, Char, "char", Bool, |x, y| x < y);
+                }
+                Instr::LeChar { dst, a, b } => {
+                    binary!(dst, a, b, Char, "char", Bool, |x, y| x <= y);
+                }
+                Instr::LtStr { dst, a, b } => {
+                    binary!(dst, a, b, Str, "string", Bool, |x, y| x < y);
+                }
+                Instr::LeStr { dst, a, b } => {
+                    binary!(dst, a, b, Str, "string", Bool, |x, y| x <= y);
+                }
+
+                Instr::Jump { off } => jump!(off),
+                Instr::JumpIfFalse { cond, off } => {
+                    if !*operand!(cond, Bool, "bool") {
+                        jump!(off);
+                    }
+                }
+                Instr::JumpIfTrue { cond, off } => {
+                    if *operand!(cond, Bool, "bool") {
+                        jump!(off);
+                    }
+                }
+
+                Instr::GetField { dst, obj, idx } => {
+                    reg!(dst) = ok!(get_field(&reg!(obj), idx as usize));
+                }
+                Instr::SetField { obj, idx, src } => {
+                    let v = reg!(src).clone();
+                    ok!(set_field(&reg!(obj), idx as usize, v));
+                }
+                Instr::GetTag { dst, obj } => {
+                    let tag = match &reg!(obj) {
+                        Value::Enum(e) => e.tag as i64,
+                        other => break 'run Stop::confused_op("tag read", other),
+                    };
+                    set!(dst, Int, tag);
+                }
+                Instr::ListIndexGet { dst, list, idx } => {
+                    let i = *operand!(idx, Int, "int");
+                    reg!(dst) = ok!(list_index_get(&reg!(list), i));
+                }
+                Instr::ListIndexSet { list, idx, src } => {
+                    let i = *operand!(idx, Int, "int");
+                    let v = reg!(src).clone();
+                    ok!(list_index_set(&reg!(list), i, v));
+                }
+
+                Instr::CellGet { dst, cell } => {
+                    let v = match &reg!(cell) {
+                        Value::Cell(c) => c.borrow().clone(),
+                        other => break 'run Stop::confused_op("cell read", other),
+                    };
+                    reg!(dst) = v;
+                }
+                Instr::CellSet { cell, src } => {
+                    let v = reg!(src).clone();
+                    match &reg!(cell) {
+                        Value::Cell(c) => *c.borrow_mut() = v,
+                        other => break 'run Stop::confused_op("cell write", other),
+                    }
+                }
+                Instr::LoadCapture { dst, slot } => {
+                    let Some(c) = &frame.closure else {
+                        break 'run Stop::Fault("type confusion: capture outside closure".into());
+                    };
+                    reg!(dst) = Value::Cell(c.captures[slot as usize].clone());
+                }
+
+                Instr::Fault { code } => {
+                    let msg = match code {
+                        FaultCode::UnreachableMatch => {
+                            "internal error: a match proven exhaustive fell through \
+                             (this is a wscript bug — please report it)"
+                        }
+                    };
+                    break 'run Stop::Fault(msg.into());
+                }
+
+                // These move between frames, run native code, or allocate
+                // and so consult the ledger of the memory limit. No `_` arm:
+                // a new instruction has to be put in one of the two loops.
+                Instr::ConcatStr { .. }
+                | Instr::Call { .. }
+                | Instr::CallValue { .. }
+                | Instr::CallVirtual { .. }
+                | Instr::Ret { .. }
+                | Instr::RetUnit
+                | Instr::NewStruct { .. }
+                | Instr::NewEnum { .. }
+                | Instr::NewList { .. }
+                | Instr::NewMap { .. }
+                | Instr::MapIndexGet { .. }
+                | Instr::MapIndexSet { .. }
+                | Instr::NewCell { .. }
+                | Instr::MakeClosure { .. }
+                | Instr::MakeDyn { .. } => break 'run Stop::Instr(instr),
+            }
+        };
+        frame.pc = pc;
+        stop
+    }
+
     fn execute_impl<const METERED: bool>(
         &mut self,
         entry_depth: usize,
@@ -713,36 +999,6 @@ impl Vm {
         macro_rules! reg {
             ($base:expr, $r:expr) => {
                 self.stack[$base + $r as usize]
-            };
-        }
-        macro_rules! prim {
-            ($base:expr, $r:expr, $variant:ident, $what:literal) => {
-                match &reg!($base, $r) {
-                    Value::$variant(x) => *x,
-                    other => {
-                        return self.type_confusion($what, other);
-                    }
-                }
-            };
-        }
-        macro_rules! int {
-            ($b:expr, $r:expr) => {
-                prim!($b, $r, Int, "int")
-            };
-        }
-        macro_rules! float {
-            ($b:expr, $r:expr) => {
-                prim!($b, $r, Float, "float")
-            };
-        }
-        macro_rules! boolean {
-            ($b:expr, $r:expr) => {
-                prim!($b, $r, Bool, "bool")
-            };
-        }
-        macro_rules! ch {
-            ($b:expr, $r:expr) => {
-                prim!($b, $r, Char, "char")
             };
         }
         macro_rules! string {
@@ -757,79 +1013,18 @@ impl Vm {
         }
 
         // No arm below touches the tank or restarts a block itself: every
-        // mutation of `pc`, every escape into native code that could spend
-        // fuel of its own, and every copy whose size the script decides
-        // goes through a `transfer.*` call. See [`Transfer`].
+        // move to another frame, every escape into native code that could
+        // spend fuel of its own, and every copy whose size the script
+        // decides goes through a `transfer.*` call. See [`Transfer`].
         loop {
-            let (instr, base) = {
-                let frame = self.frames.last().unwrap();
-                let proto = &self.units[self.cur_unit].unit.protos[frame.proto as usize];
-                if frame.pc >= proto.code.len() {
-                    (Instr::RetUnit, frame.base)
-                } else {
-                    (proto.code[frame.pc], frame.base)
-                }
+            let instr = match self.run_registers(transfer) {
+                Stop::Instr(instr) => instr,
+                Stop::Fault(message) => return Err(self.fault(message)),
+                Stop::Exhausted => return Err(self.fault("fuel exhausted")),
             };
-            transfer.advance(self);
+            let base = self.frames.last().unwrap().base;
 
             match instr {
-                Instr::Nop => {}
-                Instr::LoadConst { dst, k } => {
-                    reg!(base, dst) = self.units[self.cur_unit].consts[k as usize].clone();
-                }
-                Instr::LoadUnit { dst } => reg!(base, dst) = Value::Unit,
-                Instr::LoadBool { dst, v } => reg!(base, dst) = Value::Bool(v),
-                Instr::LoadInt { dst, v } => reg!(base, dst) = Value::Int(v as i64),
-                Instr::Move { dst, src } => {
-                    reg!(base, dst) = reg!(base, src).clone();
-                }
-
-                Instr::AddI { dst, a, b } => {
-                    reg!(base, dst) = Value::Int(int!(base, a).wrapping_add(int!(base, b)));
-                }
-                Instr::SubI { dst, a, b } => {
-                    reg!(base, dst) = Value::Int(int!(base, a).wrapping_sub(int!(base, b)));
-                }
-                Instr::MulI { dst, a, b } => {
-                    reg!(base, dst) = Value::Int(int!(base, a).wrapping_mul(int!(base, b)));
-                }
-                Instr::DivI { dst, a, b } => {
-                    let d = int!(base, b);
-                    if d == 0 {
-                        return Err(self.fault("division by zero"));
-                    }
-                    reg!(base, dst) = Value::Int(int!(base, a).wrapping_div(d));
-                }
-                Instr::RemI { dst, a, b } => {
-                    let d = int!(base, b);
-                    if d == 0 {
-                        return Err(self.fault("remainder by zero"));
-                    }
-                    reg!(base, dst) = Value::Int(int!(base, a).wrapping_rem(d));
-                }
-                Instr::NegI { dst, src } => {
-                    reg!(base, dst) = Value::Int(int!(base, src).wrapping_neg());
-                }
-
-                Instr::AddF { dst, a, b } => {
-                    reg!(base, dst) = Value::Float(float!(base, a) + float!(base, b));
-                }
-                Instr::SubF { dst, a, b } => {
-                    reg!(base, dst) = Value::Float(float!(base, a) - float!(base, b));
-                }
-                Instr::MulF { dst, a, b } => {
-                    reg!(base, dst) = Value::Float(float!(base, a) * float!(base, b));
-                }
-                Instr::DivF { dst, a, b } => {
-                    reg!(base, dst) = Value::Float(float!(base, a) / float!(base, b));
-                }
-                Instr::RemF { dst, a, b } => {
-                    reg!(base, dst) = Value::Float(float!(base, a) % float!(base, b));
-                }
-                Instr::NegF { dst, src } => {
-                    reg!(base, dst) = Value::Float(-float!(base, src));
-                }
-
                 Instr::ConcatStr { dst, a, b } => {
                     let (a, b) = (string!(base, a), string!(base, b));
                     let n = a.len() + b.len();
@@ -837,62 +1032,6 @@ impl Vm {
                     self.check_room(n)?;
                     reg!(base, dst) = concat_str(&a, &b);
                     self.track_slot(base + dst as usize)?;
-                }
-
-                Instr::Not { dst, src } => {
-                    reg!(base, dst) = Value::Bool(!boolean!(base, src));
-                }
-
-                Instr::EqI { dst, a, b } => {
-                    reg!(base, dst) = Value::Bool(int!(base, a) == int!(base, b));
-                }
-                Instr::EqF { dst, a, b } => {
-                    reg!(base, dst) = Value::Bool(float!(base, a) == float!(base, b));
-                }
-                Instr::EqBool { dst, a, b } => {
-                    reg!(base, dst) = Value::Bool(boolean!(base, a) == boolean!(base, b));
-                }
-                Instr::EqChar { dst, a, b } => {
-                    reg!(base, dst) = Value::Bool(ch!(base, a) == ch!(base, b));
-                }
-                Instr::EqStr { dst, a, b } => {
-                    reg!(base, dst) = Value::Bool(string!(base, a) == string!(base, b));
-                }
-                Instr::LtI { dst, a, b } => {
-                    reg!(base, dst) = Value::Bool(int!(base, a) < int!(base, b));
-                }
-                Instr::LeI { dst, a, b } => {
-                    reg!(base, dst) = Value::Bool(int!(base, a) <= int!(base, b));
-                }
-                Instr::LtF { dst, a, b } => {
-                    reg!(base, dst) = Value::Bool(float!(base, a) < float!(base, b));
-                }
-                Instr::LeF { dst, a, b } => {
-                    reg!(base, dst) = Value::Bool(float!(base, a) <= float!(base, b));
-                }
-                Instr::LtChar { dst, a, b } => {
-                    reg!(base, dst) = Value::Bool(ch!(base, a) < ch!(base, b));
-                }
-                Instr::LeChar { dst, a, b } => {
-                    reg!(base, dst) = Value::Bool(ch!(base, a) <= ch!(base, b));
-                }
-                Instr::LtStr { dst, a, b } => {
-                    reg!(base, dst) = Value::Bool(string!(base, a) < string!(base, b));
-                }
-                Instr::LeStr { dst, a, b } => {
-                    reg!(base, dst) = Value::Bool(string!(base, a) <= string!(base, b));
-                }
-
-                Instr::Jump { off } => transfer.transfer_to(self, off)?,
-                Instr::JumpIfFalse { cond, off } => {
-                    if !boolean!(base, cond) {
-                        transfer.transfer_to(self, off)?;
-                    }
-                }
-                Instr::JumpIfTrue { cond, off } => {
-                    if boolean!(base, cond) {
-                        transfer.transfer_to(self, off)?;
-                    }
                 }
 
                 Instr::Call {
@@ -1007,14 +1146,6 @@ impl Vm {
                     reg!(base, dst) = Value::new_struct(wscript_core::defs::DefId(def), fields);
                     self.track_slot(base + dst as usize)?;
                 }
-                Instr::GetField { dst, obj, idx } => {
-                    let v = self.get_field(&reg!(base, obj), idx as usize)?;
-                    reg!(base, dst) = v;
-                }
-                Instr::SetField { obj, idx, src } => {
-                    let v = reg!(base, src).clone();
-                    self.set_field(&reg!(base, obj), idx as usize, v)?;
-                }
                 Instr::NewEnum {
                     dst,
                     def,
@@ -1026,13 +1157,6 @@ impl Vm {
                     reg!(base, dst) =
                         Value::new_enum(wscript_core::defs::DefId(def), tag as u32, fields);
                     self.track_slot(base + dst as usize)?;
-                }
-                Instr::GetTag { dst, obj } => {
-                    let tag = match &reg!(base, obj) {
-                        Value::Enum(e) => e.tag as i64,
-                        other => return self.confused_op("tag read", other),
-                    };
-                    reg!(base, dst) = Value::Int(tag);
                 }
 
                 Instr::NewList {
@@ -1053,16 +1177,6 @@ impl Vm {
                     reg!(base, dst) = map;
                     self.track_slot(base + dst as usize)?;
                 }
-                Instr::ListIndexGet { dst, list, idx } => {
-                    let i = int!(base, idx);
-                    let v = self.list_index_get(&reg!(base, list), i)?;
-                    reg!(base, dst) = v;
-                }
-                Instr::ListIndexSet { list, idx, src } => {
-                    let i = int!(base, idx);
-                    let v = reg!(base, src).clone();
-                    self.list_index_set(&reg!(base, list), i, v)?;
-                }
                 Instr::MapIndexGet { dst, map, key } => {
                     let v = self.map_index_get(&reg!(base, map), &reg!(base, key))?;
                     reg!(base, dst) = v;
@@ -1078,36 +1192,11 @@ impl Vm {
                     reg!(base, dst) = Value::Cell(Rc::new(Contents::new(v)));
                     self.track_slot(base + dst as usize)?;
                 }
-                Instr::CellGet { dst, cell } => {
-                    let v = match &reg!(base, cell) {
-                        Value::Cell(c) => c.borrow().clone(),
-                        other => return self.confused_op("cell read", other),
-                    };
-                    reg!(base, dst) = v;
-                }
-                Instr::CellSet { cell, src } => {
-                    let v = reg!(base, src).clone();
-                    match &reg!(base, cell) {
-                        Value::Cell(c) => *c.borrow_mut() = v,
-                        other => return self.confused_op("cell write", other),
-                    }
-                }
                 Instr::MakeClosure { dst, proto } => {
                     let closure = self.make_closure(base, proto)?;
                     reg!(base, dst) = closure;
                     self.track_slot(base + dst as usize)?;
                 }
-                Instr::LoadCapture { dst, slot } => {
-                    let frame = self.frames.last().unwrap();
-                    let cell = match &frame.closure {
-                        Some(c) => c.captures[slot as usize].clone(),
-                        None => {
-                            return Err(self.fault("type confusion: capture outside closure"));
-                        }
-                    };
-                    reg!(base, dst) = Value::Cell(cell);
-                }
-
                 Instr::MakeDyn { dst, src, vt } => {
                     let inner = reg!(base, src).clone();
                     reg!(base, dst) = Value::Dyn(Rc::new(DynObj {
@@ -1118,15 +1207,7 @@ impl Vm {
                     self.track_slot(base + dst as usize)?;
                 }
 
-                Instr::Fault { code } => {
-                    let msg = match code {
-                        FaultCode::UnreachableMatch => {
-                            "internal error: a match proven exhaustive fell through \
-                             (this is a wscript bug — please report it)"
-                        }
-                    };
-                    return Err(self.fault(msg));
-                }
+                _ => unreachable!("`run_registers` executes {instr:?}"),
             }
         }
     }
@@ -1160,59 +1241,6 @@ impl Vm {
             map.insert(key, self.stack[at + i * 2 + 1].clone());
         }
         Ok(Value::new_map(map))
-    }
-
-    fn get_field(&self, obj: &Value, idx: usize) -> Result<Value, RuntimeError> {
-        let v = match obj {
-            Value::Struct(s) => s.fields.borrow().get(idx).cloned(),
-            Value::Enum(e) => e.fields.borrow().get(idx).cloned(),
-            other => return self.confused_op("field access", other),
-        };
-        v.ok_or_else(|| self.fault("field index out of range"))
-    }
-
-    fn set_field(&self, obj: &Value, idx: usize, v: Value) -> Result<(), RuntimeError> {
-        let fields = match obj {
-            Value::Struct(s) => &s.fields,
-            Value::Enum(e) => &e.fields,
-            other => return self.confused_op("field write", other),
-        };
-        match fields.borrow_mut().get_mut(idx) {
-            Some(slot) => {
-                *slot = v;
-                Ok(())
-            }
-            None => Err(self.fault("field index out of range")),
-        }
-    }
-
-    fn list_index_get(&self, list: &Value, i: i64) -> Result<Value, RuntimeError> {
-        let Value::List(items) = list else {
-            return self.confused_op("list index", list);
-        };
-        let items = items.borrow();
-        match usize::try_from(i).ok().and_then(|i| items.get(i)) {
-            Some(v) => Ok(v.clone()),
-            None => Err(self.fault(format!(
-                "list index {i} out of bounds (len {})",
-                items.len()
-            ))),
-        }
-    }
-
-    fn list_index_set(&self, list: &Value, i: i64, v: Value) -> Result<(), RuntimeError> {
-        let Value::List(items) = list else {
-            return self.confused_op("list index", list);
-        };
-        let mut items = items.borrow_mut();
-        let len = items.len();
-        match usize::try_from(i).ok().and_then(|i| items.get_mut(i)) {
-            Some(slot) => {
-                *slot = v;
-                Ok(())
-            }
-            None => Err(self.fault(format!("list index {i} out of bounds (len {len})"))),
-        }
     }
 
     fn map_index_get(&self, map: &Value, k: &Value) -> Result<Value, RuntimeError> {
@@ -1295,6 +1323,144 @@ impl Vm {
     }
 }
 
+/// Why [`Vm::run_registers`] stopped.
+enum Stop {
+    /// At an instruction that [`Vm::execute_impl`] executes. The pc of the
+    /// frame is past it already.
+    Instr(Instr),
+    /// The last instruction faults with this message. The `Vm` adds the
+    /// span and the trace.
+    Fault(String),
+    /// The tank does not cover the block that ends here.
+    Exhausted,
+}
+
+impl Stop {
+    /// [`Vm::type_confusion`], for the inner loop.
+    #[cold]
+    #[inline(never)]
+    fn type_confusion(expected: &str, found: &Value) -> Stop {
+        Stop::Fault(type_confusion_message(expected, found))
+    }
+
+    /// [`Vm::confused_op`], for the inner loop.
+    #[cold]
+    #[inline(never)]
+    fn confused_op(op: &str, found: &Value) -> Stop {
+        Stop::Fault(confused_op_message(op, found))
+    }
+}
+
+fn type_confusion_message(expected: &str, found: &Value) -> String {
+    format!(
+        "type confusion: expected {expected}, found {}",
+        found.kind_name()
+    )
+}
+
+fn confused_op_message(op: &str, found: &Value) -> String {
+    format!("type confusion: {op} on {}", found.kind_name())
+}
+
+/// Make `slot` own nothing. That is nearly always so already, and then this
+/// is one test, where the drop of any [`Value`] is a call.
+#[inline(always)]
+fn release_register(slot: &mut Value) {
+    #[cold]
+    #[inline(never)]
+    fn release(slot: &mut Value) {
+        *slot = Value::Unit;
+    }
+    if !matches!(
+        slot,
+        Value::Unit | Value::Int(_) | Value::Float(_) | Value::Bool(_) | Value::Char(_)
+    ) {
+        release(slot);
+    }
+}
+
+/// `*dst = src.clone()`, where the common primitives skip the temporary; see
+/// [`set_primitive`].
+#[inline(always)]
+fn copy_value(dst: &mut Value, src: &Value) {
+    match src {
+        Value::Int(n) => set_primitive!(dst, Int, *n),
+        Value::Float(x) => set_primitive!(dst, Float, *x),
+        Value::Bool(b) => set_primitive!(dst, Bool, *b),
+        other => *dst = other.clone(),
+    }
+}
+
+/// [`copy_value`] between two places of one register stack.
+#[inline(always)]
+fn copy_register(stack: &mut [Value], dst: usize, src: usize) {
+    match stack[src] {
+        Value::Int(n) => set_primitive!(&mut stack[dst], Int, n),
+        Value::Float(x) => set_primitive!(&mut stack[dst], Float, x),
+        Value::Bool(b) => set_primitive!(&mut stack[dst], Bool, b),
+        ref other => stack[dst] = other.clone(),
+    }
+}
+
+#[inline]
+fn get_field(obj: &Value, idx: usize) -> Result<Value, Stop> {
+    let v = match obj {
+        Value::Struct(s) => s.fields.borrow().get(idx).cloned(),
+        Value::Enum(e) => e.fields.borrow().get(idx).cloned(),
+        other => return Err(Stop::confused_op("field access", other)),
+    };
+    v.ok_or_else(|| Stop::Fault("field index out of range".into()))
+}
+
+#[inline]
+fn set_field(obj: &Value, idx: usize, v: Value) -> Result<(), Stop> {
+    let fields = match obj {
+        Value::Struct(s) => &s.fields,
+        Value::Enum(e) => &e.fields,
+        other => return Err(Stop::confused_op("field write", other)),
+    };
+    match fields.borrow_mut().get_mut(idx) {
+        Some(slot) => {
+            *slot = v;
+            Ok(())
+        }
+        None => Err(Stop::Fault("field index out of range".into())),
+    }
+}
+
+#[inline]
+fn list_index_get(list: &Value, i: i64) -> Result<Value, Stop> {
+    let Value::List(items) = list else {
+        return Err(Stop::confused_op("list index", list));
+    };
+    let items = items.borrow();
+    match usize::try_from(i).ok().and_then(|i| items.get(i)) {
+        Some(v) => Ok(v.clone()),
+        None => Err(Stop::Fault(format!(
+            "list index {i} out of bounds (len {})",
+            items.len()
+        ))),
+    }
+}
+
+#[inline]
+fn list_index_set(list: &Value, i: i64, v: Value) -> Result<(), Stop> {
+    let Value::List(items) = list else {
+        return Err(Stop::confused_op("list index", list));
+    };
+    let mut items = items.borrow_mut();
+    let len = items.len();
+    match usize::try_from(i).ok().and_then(|i| items.get_mut(i)) {
+        Some(slot) => {
+            *slot = v;
+            Ok(())
+        }
+        None => Err(Stop::Fault(format!(
+            "list index {i} out of bounds (len {len})"
+        ))),
+    }
+}
+
 fn concat_str(a: &str, b: &str) -> Value {
     let mut s = String::with_capacity(a.len() + b.len());
     s.push_str(a);
@@ -1305,10 +1471,10 @@ fn concat_str(a: &str, b: &str) -> Value {
 // ------------------------------------------------------- control transfer
 
 /// Control transfer for one running dispatch loop: the only thing that
-/// moves a frame's `pc` — [`advance`](Transfer::advance) by one for the
-/// instruction just fetched, the `transfer_*` methods for everything else
-/// — and so the only thing that charges fuel for the instructions it
-/// moved past.
+/// moves a `pc` other than past the instruction just fetched, and so the
+/// only thing that charges fuel for the instructions it moved past.
+/// [`jump`](Transfer::jump) works on the pc that [`Vm::run_registers`] keeps
+/// in a local, the `transfer_*` methods on that of the topmost frame.
 ///
 /// Fuel is 1 instruction = 1 fuel, exact (a string concatenation also pays
 /// for the bytes it copies, see [`charge_copy`](Transfer::charge_copy)),
@@ -1355,22 +1521,25 @@ impl<const METERED: bool> Transfer<METERED> {
         }
     }
 
-    /// Step past the instruction just fetched. The one pc movement that
-    /// is not a transfer — and the unit the block length that every
-    /// transfer pays for is measured in.
-    fn advance(&self, vm: &mut Vm) {
-        vm.frames.last_mut().unwrap().pc += 1;
-    }
-
-    /// Pay for the straight-line run that ends at the current pc.
-    fn charge(&mut self, vm: &Vm) -> Result<(), RuntimeError> {
+    /// Pay for the straight-line run that ends at `pc`. `false` when the
+    /// tank does not cover it.
+    #[inline(always)]
+    fn pay(&mut self, pc: usize) -> bool {
         if METERED {
-            let ran = (vm.frames.last().unwrap().pc - self.block_start) as u64;
+            let ran = (pc - self.block_start) as u64;
             let Some(rest) = self.fuel.checked_sub(ran) else {
                 self.fuel = 0;
-                return Err(vm.fault("fuel exhausted"));
+                return false;
             };
             self.fuel = rest;
+        }
+        true
+    }
+
+    /// [`pay`](Transfer::pay) up to the pc of the topmost frame, or fault.
+    fn charge(&mut self, vm: &Vm) -> Result<(), RuntimeError> {
+        if METERED && !self.pay(vm.frames.last().unwrap().pc) {
+            return Err(vm.fault("fuel exhausted"));
         }
         Ok(())
     }
@@ -1389,14 +1558,17 @@ impl<const METERED: bool> Transfer<METERED> {
         Ok(())
     }
 
-    /// Jump within the current frame: `pc += off`, relative to the next
-    /// instruction (the pc has already been advanced past this one).
-    fn transfer_to(&mut self, vm: &mut Vm, off: i32) -> Result<(), RuntimeError> {
-        self.charge(vm)?;
-        let frame = vm.frames.last_mut().unwrap();
-        frame.pc = (frame.pc as i64 + off as i64) as usize;
-        self.block_start = frame.pc;
-        Ok(())
+    /// Jump within the current frame: the new pc is `pc + off`, where `pc`
+    /// has already been advanced past the jump. `None` when the tank does
+    /// not cover the block that ends here.
+    #[inline(always)]
+    fn jump(&mut self, pc: usize, off: i32) -> Option<usize> {
+        if !self.pay(pc) {
+            return None;
+        }
+        let target = (pc as i64 + off as i64) as usize;
+        self.block_start = target;
+        Some(target)
     }
 
     /// Call into a new script frame. `push` does the pushing, plus any
@@ -1490,5 +1662,48 @@ impl<'a> HostCtx for VmHostCtx<'a> {
             exit_code: e.exit_code,
             fault: Some(Box::new(e)),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The dispatch loop looks up the code of a frame when it starts or
+    /// resumes the frame, not for each instruction.
+    #[test]
+    fn a_loop_looks_up_its_frame_one_time() {
+        let unit = wscript_compiler::compile(
+            "fn main() -> int {\n\
+                 let total = 0\n\
+                 let i = 1\n\
+                 while i <= 1000 { total = total + i\n i = i + 1 }\n\
+                 total\n\
+             }",
+            &Registry::new(),
+        )
+        .unwrap_or_else(|d| panic!("test script failed to compile: {d:?}"))
+        .unit;
+        for fuel in [None, Some(100_000)] {
+            let mut vm = Vm::new(&Registry::new(), VmConfig::default());
+            vm.set_fuel(fuel);
+            let v = vm.call_name(&unit, "main", vec![]).unwrap();
+            assert!(matches!(v, Value::Int(500_500)), "{v:?}");
+            assert_eq!(vm.frame_loads, 1);
+        }
+    }
+
+    /// A primitive that replaces a reference value releases it.
+    #[test]
+    fn a_primitive_releases_what_its_register_held() {
+        let text: Rc<str> = Rc::from("text");
+        let mut regs = vec![Value::Str(text.clone()), Value::Str(text.clone())];
+        assert_eq!(Rc::strong_count(&text), 3);
+        set_primitive!(&mut regs[0], Int, 7);
+        assert!(matches!(regs[0], Value::Int(7)));
+        assert_eq!(Rc::strong_count(&text), 2);
+        copy_register(&mut regs, 1, 0);
+        assert!(matches!(regs[1], Value::Int(7)));
+        assert_eq!(Rc::strong_count(&text), 1);
     }
 }

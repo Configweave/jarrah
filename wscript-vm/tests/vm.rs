@@ -257,3 +257,117 @@ fn call_name_unknown_fn_errs() {
     let err = vm().call_name(&unit, "nope", vec![]).unwrap_err();
     assert!(err.message.contains("no function named"), "{}", err.message);
 }
+
+/// A script that faults, and what its host sees: the message, the source
+/// text at the span of each frame (innermost first), and the fuel used.
+struct Faulting {
+    src: &'static str,
+    message: &'static str,
+    trace: &'static [(&'static str, &'static str)],
+    fuel: u64,
+}
+
+/// The dispatch loop keeps the pc of the running frame to itself, so each
+/// way out of it has to give the pc back: a fault in it, a call, a return,
+/// and a fault after the caller resumed. Each case jumps before it faults,
+/// so that a pc that was not given back shows as another span.
+const FAULTING: &[Faulting] = &[
+    Faulting {
+        src: "fn main() -> int { let t = 6\n while t > 0 { t = t - 1 }\n 10 / t }",
+        message: "division by zero",
+        trace: &[("main", "10 / t")],
+        fuel: 46,
+    },
+    Faulting {
+        src: "fn main() -> int { let t = 6\n while t > 0 { t = t - 1 }\n 10 % t }",
+        message: "remainder by zero",
+        trace: &[("main", "10 % t")],
+        fuel: 46,
+    },
+    Faulting {
+        src: "fn main() -> int { let xs = [1, 2]\n let i = 0\n while i < 2 { i = i + 1 }\n xs[i] }",
+        message: "list index 2 out of bounds (len 2)",
+        trace: &[("main", "xs[i]")],
+        fuel: 21,
+    },
+    Faulting {
+        src: "fn main() { let xs = [1, 2]\n let i = 0\n while i < 2 { i = i + 1 }\n xs[i] = 7 }",
+        message: "list index 2 out of bounds (len 2)",
+        trace: &[("main", "xs[i] = 7")],
+        fuel: 21,
+    },
+    Faulting {
+        src: "fn main() -> int { let m = #{1: 2}\n let i = 5\n while i > 3 { i = i - 1 }\n m[i] }",
+        message: "missing map key: 3 (use .get() for an Option)",
+        trace: &[("main", "m[i]")],
+        fuel: 21,
+    },
+    Faulting {
+        src: "fn div(a: int, b: int) -> int { if b > 9 { 0 } else { a / b } }\n\
+              fn main() -> int { let t = 3\n while t >= 0 { div(6, t)\n t = t - 1 }\n t }",
+        message: "division by zero",
+        trace: &[("div", "a / b"), ("main", "div(6, t)")],
+        fuel: 55,
+    },
+    Faulting {
+        src: "fn two() -> int { 2 }\n\
+              fn main() -> int { let t = two()\n while t > 0 { t = t - 1 }\n two() / t }",
+        message: "division by zero",
+        trace: &[("main", "two() / t")],
+        fuel: 24,
+    },
+    Faulting {
+        src: "fn main() -> int { let z = 0\n let f = |x: int| { z = z + x\n x / (z - 3) }\n\
+              [1, 2, 3].map(f).len() }",
+        message: "division by zero",
+        trace: &[("<closure@38>", "x / (z - 3"), ("main", "[1, 2, 3].map(f)")],
+        fuel: 22,
+    },
+];
+
+/// The frames of a fault, innermost first: the function, and the source text
+/// at the span.
+fn trace_of<'a>(err: &'a wscript_vm::RuntimeError, src: &'a str) -> Vec<(&'a str, &'a str)> {
+    err.trace
+        .iter()
+        .map(|f| {
+            let span = f.span.unwrap();
+            let text = &src[span.lo as usize..span.hi as usize];
+            (f.function.as_str(), text)
+        })
+        .collect()
+}
+
+#[test]
+fn a_fault_after_a_jump_has_the_span_the_trace_and_the_fuel_of_its_place() {
+    const TANK: u64 = 100_000;
+    for case in FAULTING {
+        let unit = compile(case.src);
+        for fuel in [None, Some(TANK)] {
+            let mut vm = vm();
+            vm.set_fuel(fuel);
+            let err = vm.call_name(&unit, "main", vec![]).unwrap_err();
+            assert_eq!(err.message, case.message, "{}", case.src);
+            assert_eq!(trace_of(&err, case.src), case.trace, "{}", case.src);
+            let left = fuel.map(|tank| tank - case.fuel);
+            assert_eq!(vm.fuel(), left, "{}", case.src);
+        }
+    }
+}
+
+/// The tank ends in the loop of a callee: the trace names the loop whose
+/// jump could not be paid for, and the call that led there.
+#[test]
+fn exhaustion_in_a_callee_has_the_span_of_the_loop() {
+    let src = "fn spin(n: int) -> int { while n > 0 { n = n + 1 }\n n }\n\
+               fn main() -> int { spin(1) }";
+    let mut vm = vm();
+    vm.set_fuel(Some(1_000));
+    let err = vm.call_name(&compile(src), "main", vec![]).unwrap_err();
+    assert_eq!(err.message, "fuel exhausted");
+    assert_eq!(
+        trace_of(&err, src),
+        [("spin", "while n > 0 { n = n + 1 }"), ("main", "spin(1)")]
+    );
+    assert_eq!(vm.fuel(), Some(0));
+}
