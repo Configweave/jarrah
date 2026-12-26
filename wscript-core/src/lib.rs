@@ -6,6 +6,7 @@
 //! model. The VM depends on this crate, never on the parser.
 
 pub mod bytecode;
+pub mod contents;
 pub mod defs;
 pub mod diag;
 pub mod fault;
