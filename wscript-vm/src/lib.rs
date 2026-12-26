@@ -65,7 +65,8 @@ pub fn stdout_sink() -> PrintHook {
 /// thread-local installed by a free function. Collecting them here means a
 /// `Vm` is fully described by the value it was built from.
 pub struct VmConfig {
-    /// Execution budget in dispatched instructions; see [`Vm::set_fuel`].
+    /// Execution budget in dispatched instructions, copied bytes and copied
+    /// elements; see [`Vm::set_fuel`].
     /// `None` (the default) is unmetered.
     pub fuel: Option<u64>,
     /// Script call-depth limit; see [`Vm::set_call_depth_limit`].
@@ -230,7 +231,8 @@ impl Vm {
     }
 
     /// Set the fuel tank. `Some(n)`: subsequent execution may dispatch at
-    /// most `n` instructions (1 instruction = 1 fuel, uniformly; a host
+    /// most `n` instructions (1 instruction = 1 fuel; copies and structural
+    /// operations cost more, see below; a host
     /// call costs 1 for the dispatch, what the host function does
     /// internally is not metered) before faulting with a trappable
     /// "fuel exhausted" [`RuntimeError`]. `None` (the default): execution
@@ -245,6 +247,17 @@ impl Vm {
     /// `print`/`str` of containers) additionally charge ~1 fuel per value
     /// visited, so comparing or rendering a huge structure cannot run
     /// unmetered inside a single dispatched instruction.
+    ///
+    /// Copies cost more: 1 fuel for each byte of a string and for each
+    /// element of a list or a map that an operator or a builtin copies.
+    /// That covers `+` and interpolation on strings, `print`/`str`/`fmt` of
+    /// strings, the string methods that return a new string or list, the
+    /// list and map methods that return a new collection, and the ones that
+    /// first copy the receiver (`contains`, `index_of`, `sum`, `min`, `max`
+    /// and each method that takes a function). `sort` costs `n * log2(n)`
+    /// on primitive elements, and `n` plus the comparisons on others.
+    /// Not charged: bytes and elements that are only read or moved in place
+    /// (`==` on strings, `len`, `find`, `reverse`, `insert`, `remove`).
     pub fn set_fuel(&mut self, fuel: Option<u64>) {
         self.fuel = fuel;
     }
@@ -481,14 +494,22 @@ impl Vm {
     /// through [`Transfer::transfer_native`], which lends `self.fuel` the
     /// dispatch loop's tank for the duration of the call.
     pub(crate) fn charge_structural(&mut self) -> Result<(), RuntimeError> {
-        match self.fuel {
-            Some(0) => Err(self.fault("fuel exhausted")),
-            Some(n) => {
-                self.fuel = Some(n - 1);
-                Ok(())
-            }
-            None => Ok(()),
+        self.charge_fuel(1)
+    }
+
+    /// Charge `n` fuel from inside a builtin: 1 for each byte or element
+    /// that it copies. Call it before the copy, so that a script without
+    /// the fuel does not get the copy either. It draws from `self.fuel`
+    /// directly, as [`Vm::charge_structural`] does.
+    pub(crate) fn charge_fuel(&mut self, n: usize) -> Result<(), RuntimeError> {
+        if let Some(tank) = self.fuel {
+            let Some(rest) = tank.checked_sub(n as u64) else {
+                self.fuel = Some(0);
+                return Err(self.fault("fuel exhausted"));
+            };
+            self.fuel = Some(rest);
         }
+        Ok(())
     }
 
     pub(crate) fn fault(&self, message: impl Into<String>) -> RuntimeError {
@@ -630,10 +651,10 @@ impl Vm {
             };
         }
 
-        // No arm below charges fuel or restarts a block: every mutation
-        // of `pc`, and every escape into native code that could spend
-        // fuel of its own, goes through a `transfer.*` call, which does
-        // both. See [`Transfer`].
+        // No arm below touches the tank or restarts a block itself: every
+        // mutation of `pc`, every escape into native code that could spend
+        // fuel of its own, and every copy whose size the script decides
+        // goes through a `transfer.*` call. See [`Transfer`].
         loop {
             let (instr, base) = {
                 let frame = self.frames.last().unwrap();
@@ -707,6 +728,7 @@ impl Vm {
                 Instr::ConcatStr { dst, a, b } => {
                     let a = string!(base, a);
                     let b = string!(base, b);
+                    transfer.charge_copy(self, a.len() + b.len())?;
                     let mut s = String::with_capacity(a.len() + b.len());
                     s.push_str(&a);
                     s.push_str(&b);
@@ -1207,8 +1229,9 @@ impl Vm {
 /// — and so the only thing that charges fuel for the instructions it
 /// moved past.
 ///
-/// Fuel is 1 instruction = 1 fuel, exact, but *charged* a straight-line
-/// block at a time: `block_start` marks the pc where the current uncharged
+/// Fuel is 1 instruction = 1 fuel, exact (a string concatenation also pays
+/// for the bytes it copies, see [`charge_copy`](Transfer::charge_copy)),
+/// but *charged* a straight-line block at a time: `block_start` marks the pc where the current uncharged
 /// run began, and each transfer pays for the run that ends at it before
 /// starting the next one. Straight-line dispatch therefore carries no fuel
 /// overhead at all, and unmetered dispatch (`METERED = false`, a separate
@@ -1263,6 +1286,20 @@ impl<const METERED: bool> Transfer<METERED> {
         if METERED {
             let ran = (vm.frames.last().unwrap().pc - self.block_start) as u64;
             let Some(rest) = self.fuel.checked_sub(ran) else {
+                self.fuel = 0;
+                return Err(vm.fault("fuel exhausted"));
+            };
+            self.fuel = rest;
+        }
+        Ok(())
+    }
+
+    /// Pay for `n` bytes that the current instruction is about to copy, on
+    /// top of the instruction itself. The block goes on: this is not a
+    /// transfer.
+    fn charge_copy(&mut self, vm: &Vm, n: usize) -> Result<(), RuntimeError> {
+        if METERED {
+            let Some(rest) = self.fuel.checked_sub(n as u64) else {
                 self.fuel = 0;
                 return Err(vm.fault("fuel exhausted"));
             };

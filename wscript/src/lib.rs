@@ -368,6 +368,17 @@ impl Vm {
     /// `print`/`str` of containers) additionally charge ~1 fuel per
     /// value visited, so a comparison or render of a huge structure
     /// cannot run unmetered inside a single dispatched instruction.
+    ///
+    /// Copies cost more: 1 fuel for each byte of a string and for each
+    /// element of a list or a map that an operator or a builtin copies.
+    /// That covers `+` and interpolation on strings, `print`/`str`/`fmt` of
+    /// strings, the string methods that return a new string or list, the
+    /// list and map methods that return a new collection, and the ones that
+    /// first copy the receiver (`contains`, `index_of`, `sum`, `min`, `max`
+    /// and each method that takes a function). `sort` costs `n * log2(n)`
+    /// on primitive elements, and `n` plus the comparisons on others.
+    /// Not charged: bytes and elements that are only read or moved in place
+    /// (`==` on strings, `len`, `find`, `reverse`, `insert`, `remove`).
     pub fn set_fuel(&mut self, fuel: Option<u64>) {
         self.inner.set_fuel(fuel);
     }

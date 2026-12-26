@@ -4,6 +4,7 @@
 //! String semantics: `len`, `slice`, `find`, `pad_*` work in *characters*
 //! (documented); `bytes_len` exposes the UTF-8 byte length.
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
@@ -122,6 +123,7 @@ impl Vm {
             }
             Builtin::Fmt => {
                 let template = str_arg!(0);
+                self.charge_fuel(template.len())?;
                 let mut out = String::new();
                 let mut arg_i = 1usize;
                 let bytes = template.as_bytes();
@@ -245,6 +247,13 @@ impl Vm {
             Builtin::StrSplit => {
                 let s = str_arg!(0);
                 let sep = str_arg!(1);
+                let (n, bytes) = if sep.is_empty() {
+                    (s.chars().count(), s.len())
+                } else {
+                    let seps = s.matches(&*sep).count();
+                    (seps + 1, s.len() - seps * sep.len())
+                };
+                self.charge_fuel(n + bytes)?;
                 let parts: Vec<Value> = if sep.is_empty() {
                     s.chars()
                         .map(|c| Value::Str(Rc::from(c.to_string().as_str())))
@@ -254,11 +263,19 @@ impl Vm {
                 };
                 Value::new_list(parts)
             }
-            Builtin::StrTrim => Value::Str(Rc::from(str_arg!(0).trim())),
-            Builtin::StrTrimStart => Value::Str(Rc::from(str_arg!(0).trim_start())),
-            Builtin::StrTrimEnd => Value::Str(Rc::from(str_arg!(0).trim_end())),
-            Builtin::StrToUpper => Value::Str(Rc::from(str_arg!(0).to_uppercase().as_str())),
-            Builtin::StrToLower => Value::Str(Rc::from(str_arg!(0).to_lowercase().as_str())),
+            Builtin::StrTrim => self.copy_str(str_arg!(0).trim())?,
+            Builtin::StrTrimStart => self.copy_str(str_arg!(0).trim_start())?,
+            Builtin::StrTrimEnd => self.copy_str(str_arg!(0).trim_end())?,
+            Builtin::StrToUpper => {
+                let s = str_arg!(0);
+                self.charge_fuel(s.len())?;
+                Value::Str(Rc::from(s.to_uppercase().as_str()))
+            }
+            Builtin::StrToLower => {
+                let s = str_arg!(0);
+                self.charge_fuel(s.len())?;
+                Value::Str(Rc::from(s.to_lowercase().as_str()))
+            }
             Builtin::StrStartsWith => Value::Bool(str_arg!(0).starts_with(&*str_arg!(1))),
             Builtin::StrEndsWith => Value::Bool(str_arg!(0).ends_with(&*str_arg!(1))),
             Builtin::StrContains => Value::Bool(str_arg!(0).contains(&*str_arg!(1))),
@@ -277,6 +294,9 @@ impl Vm {
                 let s = str_arg!(0);
                 let from = str_arg!(1);
                 let to = str_arg!(2);
+                let n = s.matches(&*from).count();
+                let len = (s.len() - n * from.len()).saturating_add(n.saturating_mul(to.len()));
+                self.charge_fuel(len)?;
                 Value::Str(Rc::from(s.replace(&*from, &to).as_str()))
             }
             Builtin::StrRepeat => {
@@ -285,6 +305,7 @@ impl Vm {
                 if s.len().saturating_mul(n) > MAX_STRING_BYTES {
                     return Err(self.fault("repeat: resulting string too large"));
                 }
+                self.charge_fuel(s.len() * n)?;
                 Value::Str(Rc::from(s.repeat(n).as_str()))
             }
             Builtin::StrPadLeft | Builtin::StrPadRight => {
@@ -300,6 +321,7 @@ impl Vm {
                     if s.len().saturating_add(fill_bytes) > MAX_STRING_BYTES {
                         return Err(self.fault("pad: resulting string too large"));
                     }
+                    self.charge_fuel(s.len() + fill_bytes)?;
                     let fill: String = std::iter::repeat_n(pad_char, width - cur).collect();
                     let result = if b == Builtin::StrPadLeft {
                         format!("{fill}{s}")
@@ -311,20 +333,25 @@ impl Vm {
             }
             Builtin::StrChars => {
                 let s = str_arg!(0);
+                self.charge_fuel(s.chars().count())?;
                 Value::new_list(s.chars().map(Value::Char).collect())
             }
             Builtin::StrSlice => {
                 let s = str_arg!(0);
-                let chars: Vec<char> = s.chars().collect();
-                let len = chars.len() as i64;
-                let start = int_arg!(1).clamp(0, len) as usize;
-                let end = int_arg!(2).clamp(0, len) as usize;
-                let out: String = if start < end {
-                    chars[start..end].iter().collect()
-                } else {
-                    String::new()
+                // Finds the two byte offsets rather than collecting the
+                // characters, so that only the result is a copy.
+                let at = |chars: i64| {
+                    s.char_indices()
+                        .nth(chars as usize)
+                        .map_or(s.len(), |(byte, _)| byte)
                 };
-                Value::Str(Rc::from(out.as_str()))
+                let start = int_arg!(1).max(0);
+                let end = int_arg!(2).max(0);
+                self.copy_str(if start < end {
+                    &s[at(start)..at(end)]
+                } else {
+                    ""
+                })?
             }
             Builtin::StrParseInt => {
                 let s = str_arg!(0);
@@ -402,7 +429,7 @@ impl Vm {
                 Value::Unit
             }
             Builtin::ListContains => {
-                let snapshot = list_arg!(0).borrow().clone();
+                let snapshot = self.copy_list(&list_arg!(0))?;
                 let mut found = false;
                 for item in &snapshot {
                     if self.value_eq(item, &args[1])? {
@@ -413,7 +440,7 @@ impl Vm {
                 Value::Bool(found)
             }
             Builtin::ListIndexOf => {
-                let snapshot = list_arg!(0).borrow().clone();
+                let snapshot = self.copy_list(&list_arg!(0))?;
                 let mut at = None;
                 for (i, item) in snapshot.iter().enumerate() {
                     if self.value_eq(item, &args[1])? {
@@ -446,9 +473,14 @@ impl Vm {
                     )
                 );
                 if is_prim {
+                    // By formula, not by counting comparisons: how many
+                    // `sort_by` makes is up to the Rust release.
+                    let n = l.borrow().len();
+                    let levels = n.checked_ilog2().map_or(0, |log| log as usize + 1);
+                    self.charge_fuel(n * levels)?;
                     l.borrow_mut().sort_by(prim_cmp);
                 } else {
-                    let snapshot = l.borrow().clone();
+                    let snapshot = self.copy_list(&l)?;
                     let sorted = self.merge_sort(snapshot, &mut |vm, a, b| vm.value_cmp(a, b))?;
                     *l.borrow_mut() = sorted;
                 }
@@ -459,7 +491,7 @@ impl Vm {
                 let f = args[1].clone();
                 // Snapshot semantics like map/filter: the comparator
                 // re-enters script code and may mutate the receiver.
-                let snapshot = l.borrow().clone();
+                let snapshot = self.copy_list(&l)?;
                 let sorted = self.merge_sort(snapshot, &mut |vm, a, b| match vm
                     .call_function(&f, vec![a.clone(), b.clone()])?
                 {
@@ -473,7 +505,7 @@ impl Vm {
                 Value::Unit
             }
             Builtin::ListAny | Builtin::ListAll => {
-                let snapshot = list_arg!(0).borrow().clone();
+                let snapshot = self.copy_list(&list_arg!(0))?;
                 let f = args[1].clone();
                 let mname = if matches!(b, Builtin::ListAny) {
                     "any"
@@ -500,7 +532,7 @@ impl Vm {
                 Value::Bool(result)
             }
             Builtin::ListFind | Builtin::ListPosition => {
-                let snapshot = list_arg!(0).borrow().clone();
+                let snapshot = self.copy_list(&list_arg!(0))?;
                 let f = args[1].clone();
                 let mname = if matches!(b, Builtin::ListFind) {
                     "find"
@@ -530,7 +562,7 @@ impl Vm {
                 hit
             }
             Builtin::ListCount => {
-                let snapshot = list_arg!(0).borrow().clone();
+                let snapshot = self.copy_list(&list_arg!(0))?;
                 let f = args[1].clone();
                 let mut n: i64 = 0;
                 for item in snapshot {
@@ -548,7 +580,7 @@ impl Vm {
                 Value::Int(n)
             }
             Builtin::ListSumInt => {
-                let snapshot = list_arg!(0).borrow().clone();
+                let snapshot = self.copy_list(&list_arg!(0))?;
                 let mut acc: i64 = 0;
                 for item in snapshot {
                     match item {
@@ -564,7 +596,7 @@ impl Vm {
                 Value::Int(acc)
             }
             Builtin::ListSumFloat => {
-                let snapshot = list_arg!(0).borrow().clone();
+                let snapshot = self.copy_list(&list_arg!(0))?;
                 let mut acc: f64 = 0.0;
                 for item in snapshot {
                     match item {
@@ -580,7 +612,7 @@ impl Vm {
                 Value::Float(acc)
             }
             Builtin::ListMin | Builtin::ListMax => {
-                let snapshot = list_arg!(0).borrow().clone();
+                let snapshot = self.copy_list(&list_arg!(0))?;
                 let want_min = matches!(b, Builtin::ListMin);
                 let mut best: Option<Value> = None;
                 for item in snapshot {
@@ -602,7 +634,7 @@ impl Vm {
                 }
             }
             Builtin::ListMapIndexed => {
-                let snapshot = list_arg!(0).borrow().clone();
+                let snapshot = self.copy_list(&list_arg!(0))?;
                 let f = args[1].clone();
                 let mut out = Vec::with_capacity(snapshot.len());
                 for (i, item) in snapshot.into_iter().enumerate() {
@@ -611,8 +643,8 @@ impl Vm {
                 Value::new_list(out)
             }
             Builtin::ListZipWith => {
-                let a = list_arg!(0).borrow().clone();
-                let bs = list_arg!(1).borrow().clone();
+                let a = self.copy_list(&list_arg!(0))?;
+                let bs = self.copy_list(&list_arg!(1))?;
                 let f = args[2].clone();
                 let n = a.len().min(bs.len());
                 let mut out = Vec::with_capacity(n);
@@ -622,8 +654,16 @@ impl Vm {
                 Value::new_list(out)
             }
             Builtin::ListJoin => {
-                let snapshot = list_arg!(0).borrow().clone();
+                let snapshot = self.copy_list(&list_arg!(0))?;
                 let sep = str_arg!(1);
+                let bytes = snapshot.iter().fold(
+                    sep.len().saturating_mul(snapshot.len().saturating_sub(1)),
+                    |sum, item| match item {
+                        Value::Str(s) => sum.saturating_add(s.len()),
+                        _ => sum,
+                    },
+                );
+                self.charge_fuel(bytes)?;
                 let mut out = String::new();
                 for (i, item) in snapshot.iter().enumerate() {
                     if i > 0 {
@@ -642,7 +682,7 @@ impl Vm {
                 Value::Str(Rc::from(out.as_str()))
             }
             Builtin::ListMap => {
-                let snapshot = list_arg!(0).borrow().clone();
+                let snapshot = self.copy_list(&list_arg!(0))?;
                 let f = args[1].clone();
                 let mut out = Vec::with_capacity(snapshot.len());
                 for item in snapshot {
@@ -651,7 +691,7 @@ impl Vm {
                 Value::new_list(out)
             }
             Builtin::ListFilter => {
-                let snapshot = list_arg!(0).borrow().clone();
+                let snapshot = self.copy_list(&list_arg!(0))?;
                 let f = args[1].clone();
                 let mut out = Vec::new();
                 for item in snapshot {
@@ -669,7 +709,7 @@ impl Vm {
                 Value::new_list(out)
             }
             Builtin::ListFold => {
-                let snapshot = list_arg!(0).borrow().clone();
+                let snapshot = self.copy_list(&list_arg!(0))?;
                 let mut acc = args[1].clone();
                 let f = args[2].clone();
                 for item in snapshot {
@@ -687,21 +727,16 @@ impl Vm {
             },
             Builtin::ListSlice => {
                 let l = list_arg!(0);
-                let items = l.borrow();
-                let len = items.len() as i64;
+                let len = l.borrow().len() as i64;
                 let start = int_arg!(1).clamp(0, len) as usize;
-                let end = int_arg!(2).clamp(0, len) as usize;
-                let out: Vec<Value> = if start < end {
-                    items[start..end].to_vec()
-                } else {
-                    Vec::new()
-                };
-                drop(items);
+                let end = (int_arg!(2).clamp(0, len) as usize).max(start);
+                self.charge_fuel(end - start)?;
+                let out = l.borrow()[start..end].to_vec();
                 Value::new_list(out)
             }
             Builtin::ListConcat => {
-                let a = list_arg!(0).borrow().clone();
-                let b_items = list_arg!(1).borrow().clone();
+                let a = self.copy_list(&list_arg!(0))?;
+                let b_items = self.copy_list(&list_arg!(1))?;
                 let mut out = a;
                 out.extend(b_items);
                 Value::new_list(out)
@@ -739,11 +774,13 @@ impl Vm {
             }
             Builtin::MapKeys => {
                 let m = map_arg!(0);
+                self.charge_fuel(m.borrow().len())?;
                 let keys: Vec<Value> = m.borrow().keys().map(|k| k.to_value()).collect();
                 Value::new_list(keys)
             }
             Builtin::MapValues => {
                 let m = map_arg!(0);
+                self.charge_fuel(m.borrow().len())?;
                 let values: Vec<Value> = m.borrow().values().cloned().collect();
                 Value::new_list(values)
             }
@@ -753,7 +790,7 @@ impl Vm {
             }
             Builtin::MapClone => {
                 let m = map_arg!(0);
-                let snapshot = m.borrow().clone();
+                let snapshot = self.copy_map(&m)?;
                 let mut out = BTreeMap::new();
                 for (k, x) in snapshot {
                     out.insert(k, self.deep_clone(&x)?);
@@ -761,7 +798,7 @@ impl Vm {
                 Value::new_map(out)
             }
             Builtin::MapEach => {
-                let snapshot = map_arg!(0).borrow().clone();
+                let snapshot = self.copy_map(&map_arg!(0))?;
                 let f = args[1].clone();
                 for (k, v) in snapshot {
                     self.call_function(&f, vec![k.to_value(), v])?;
@@ -769,7 +806,7 @@ impl Vm {
                 Value::Unit
             }
             Builtin::MapMapEntries => {
-                let snapshot = map_arg!(0).borrow().clone();
+                let snapshot = self.copy_map(&map_arg!(0))?;
                 let f = args[1].clone();
                 let mut out = Vec::with_capacity(snapshot.len());
                 for (k, v) in snapshot {
@@ -778,7 +815,7 @@ impl Vm {
                 Value::new_list(out)
             }
             Builtin::MapFilter => {
-                let snapshot = map_arg!(0).borrow().clone();
+                let snapshot = self.copy_map(&map_arg!(0))?;
                 let f = args[1].clone();
                 let mut out = BTreeMap::new();
                 for (k, v) in snapshot {
@@ -870,6 +907,27 @@ impl Vm {
         })
     }
 
+    /// A new string value with a copy of `s`.
+    fn copy_str(&mut self, s: &str) -> Result<Value, RuntimeError> {
+        self.charge_fuel(s.len())?;
+        Ok(Value::Str(Rc::from(s)))
+    }
+
+    /// A copy of the elements of a list (not of what they refer to).
+    fn copy_list(&mut self, list: &RefCell<Vec<Value>>) -> Result<Vec<Value>, RuntimeError> {
+        self.charge_fuel(list.borrow().len())?;
+        Ok(list.borrow().clone())
+    }
+
+    /// Like [`Vm::copy_list`], for the entries of a map.
+    fn copy_map(
+        &mut self,
+        map: &RefCell<BTreeMap<Key, Value>>,
+    ) -> Result<BTreeMap<Key, Value>, RuntimeError> {
+        self.charge_fuel(map.borrow().len())?;
+        Ok(map.borrow().clone())
+    }
+
     fn as_key(&self, v: &Value) -> Result<Key, RuntimeError> {
         Key::from_value(v)
             .ok_or_else(|| self.fault(format!("invalid map key of type {}", v.kind_name())))
@@ -938,6 +996,9 @@ impl Vm {
         } else {
             self.display_value(v)?
         };
+        // The width is a constant of at most 100,000, but one template can
+        // be formatted again and again.
+        self.charge_fuel(spec.width.unwrap_or(0))?;
         let numeric = matches!(v, Value::Int(_) | Value::Float(_));
         Ok(fmt_spec::pad_spec(spec, plain, numeric))
     }

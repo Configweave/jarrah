@@ -417,6 +417,7 @@ impl Vm {
             let r = self.call_proto_nested(unit, proto, vec![v.clone()])?;
             return match r {
                 Value::Str(s) => {
+                    self.charge_fuel(s.len())?;
                     out.push_str(&s);
                     Ok(())
                 }
@@ -556,6 +557,9 @@ impl Vm {
                 Ok(())
             }
             other => {
+                if let Value::Str(s) = other {
+                    self.charge_fuel(s.len())?;
+                }
                 out.push_str(&other_display(other, self.defs_of(unit), nested));
                 Ok(())
             }
