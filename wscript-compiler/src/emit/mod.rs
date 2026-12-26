@@ -266,6 +266,71 @@ fn find_closure(file: &SourceFile, node: NodeId) -> Option<&Expr> {
     finder.found
 }
 
+/// What evaluating an expression can do to a local of the function being
+/// emitted. See [`local_use`].
+#[derive(Clone, Copy, Default)]
+struct LocalUse {
+    /// The local is read or assigned.
+    mentioned: bool,
+    /// The local itself is assigned (`x = …`, `x += …`).
+    assigned: bool,
+    /// A `break` or `continue` leaves the expression without a value, for
+    /// code that can still see the local.
+    leaves: bool,
+}
+
+/// How evaluating `e` uses `local`. Closure bodies are skipped: they have
+/// locals of their own, and one that touched `local` would have made it a
+/// captured local, which lives in a cell.
+fn local_use(res: &CheckResult, local: LocalId, e: &Expr) -> LocalUse {
+    struct Finder<'r> {
+        res: &'r CheckResult,
+        local: LocalId,
+        /// Loops opened inside `e`, whose `break`s stay inside it.
+        loops: u32,
+        found: LocalUse,
+    }
+    impl Finder<'_> {
+        fn is_local(&self, e: &Expr) -> bool {
+            matches!(e.kind, ExprKind::Path(_))
+                && matches!(self.res.var_ref(e.id), Some(VarRes::Local(l)) if *l == self.local)
+        }
+    }
+    impl<'a> Visit<'a> for Finder<'_> {
+        fn visit_expr(&mut self, e: &'a Expr) {
+            match &e.kind {
+                ExprKind::Closure { .. } => {}
+                ExprKind::Path(_) => self.found.mentioned |= self.is_local(e),
+                ExprKind::Break | ExprKind::Continue => self.found.leaves |= self.loops == 0,
+                ExprKind::While { .. } | ExprKind::Loop { .. } => {
+                    self.loops += 1;
+                    walk_expr(self, e);
+                    self.loops -= 1;
+                }
+                ExprKind::For { iter, body, .. } => {
+                    self.visit_expr(iter);
+                    self.loops += 1;
+                    self.visit_block(body);
+                    self.loops -= 1;
+                }
+                ExprKind::Assign { target, .. } => {
+                    self.found.assigned |= self.is_local(target);
+                    walk_expr(self, e);
+                }
+                _ => walk_expr(self, e),
+            }
+        }
+    }
+    let mut finder = Finder {
+        res,
+        local,
+        loops: 0,
+        found: LocalUse::default(),
+    };
+    finder.visit_expr(e);
+    finder.found
+}
+
 /// The two targets a `break` or `continue` in this loop's body jumps to.
 ///
 /// One `continue` lowering for every loop: the frame carries the label,
@@ -430,6 +495,10 @@ impl<'e, 'a> FnEmitter<'e, 'a> {
     /// The scratch, when there is one, belongs to the caller's temp scope —
     /// it stays live until that scope ends, which is what lets an operand
     /// outlive the sub-expression that produced it.
+    ///
+    /// A borrowed register shows whatever is assigned to the local later.
+    /// When more expressions run before the value is used, call
+    /// [`Self::emit_value_before`].
     fn emit_value(&mut self, e: &Expr) -> ValueReg {
         if !self.em.res.dyn_wraps.contains_key(&e.id)
             && let ExprKind::Path(_) = &e.kind
@@ -441,6 +510,66 @@ impl<'e, 'a> FnEmitter<'e, 'a> {
         let dst = self.regs.scratch();
         self.emit_into(e, dst.reg());
         ValueReg::Owned(dst)
+    }
+
+    /// [`Self::emit_value`] for an operand that is used only after `later`
+    /// has run. Operands are read in source order, so a local that `later`
+    /// assigns is copied now; any other local is still borrowed.
+    fn emit_value_before(&mut self, e: &Expr, later: &[&Expr]) -> ValueReg {
+        match self.emit_value(e) {
+            ValueReg::Borrowed(r) => self.keep_local(r, later),
+            owned => owned,
+        }
+    }
+
+    /// The value the local in `reg` has now, still readable after `later`
+    /// has run: a copy when `later` assigns the local, else its register.
+    fn keep_local(&mut self, reg: Reg, later: &[&Expr]) -> ValueReg {
+        let assigned = self.regs.local_at(reg).is_some_and(|local| {
+            later
+                .iter()
+                .any(|e| local_use(self.em.res, local, e).assigned)
+        });
+        if !assigned {
+            return ValueReg::Borrowed(reg);
+        }
+        let copy = self.regs.scratch();
+        self.push(Instr::Move {
+            dst: copy.reg().0,
+            src: reg.0,
+        });
+        ValueReg::Owned(copy)
+    }
+
+    /// Run `f` with the register to build a value for `dst` in, when the
+    /// value takes several writes and `later` runs between them.
+    ///
+    /// That is `dst` itself, unless `dst` is a local — the target of an
+    /// assignment — and `later` could see it half built: `later` uses the
+    /// local, or leaves the assignment by a `break`. Then the value is
+    /// built in a scratch and moved.
+    fn with_build_reg<'x>(
+        &mut self,
+        dst: Reg,
+        later: impl IntoIterator<Item = &'x Expr>,
+        f: impl FnOnce(&mut Self, Reg),
+    ) {
+        let seen = self.regs.local_at(dst).is_some_and(|local| {
+            later.into_iter().any(|e| {
+                let used = local_use(self.em.res, local, e);
+                used.mentioned || used.leaves
+            })
+        });
+        if !seen {
+            return f(self, dst);
+        }
+        self.with_scratch(|c, tmp| {
+            f(c, tmp);
+            c.push(Instr::Move {
+                dst: dst.0,
+                src: tmp.0,
+            });
+        });
     }
 
     /// Emit `e` into `dst`. Everything the expression allocated to get
@@ -531,7 +660,7 @@ impl<'e, 'a> FnEmitter<'e, 'a> {
                 let kind = self.em.res.index(e.id).cloned();
                 match kind {
                     Some(IndexKind::List) => {
-                        let o = self.emit_value(obj);
+                        let o = self.emit_value_before(obj, &[&**idx]);
                         let i = self.emit_value(idx);
                         self.push(Instr::ListIndexGet {
                             dst: dst.0,
@@ -540,7 +669,7 @@ impl<'e, 'a> FnEmitter<'e, 'a> {
                         });
                     }
                     Some(IndexKind::Map) => {
-                        let o = self.emit_value(obj);
+                        let o = self.emit_value_before(obj, &[&**idx]);
                         let i = self.emit_value(idx);
                         self.push(Instr::MapIndexGet {
                             dst: dst.0,
@@ -866,26 +995,26 @@ impl<'e, 'a> FnEmitter<'e, 'a> {
         };
         // The operand registers of the three-address forms.
         let operands = |c: &mut Self| {
-            let a = c.emit_value(lhs).reg().0;
+            let a = c.emit_value_before(lhs, &[rhs]).reg().0;
             let b = c.emit_value(rhs).reg().0;
             (a, b)
         };
         let dst = dst.0;
         match kind {
-            BinOpKind::And => {
-                let short = self.code.label();
-                self.emit_into(lhs, Reg(dst));
-                self.code.jump_if_false(Reg(dst), short);
-                self.emit_into(rhs, Reg(dst));
-                self.code.bind(short);
-            }
-            BinOpKind::Or => {
-                let short = self.code.label();
-                self.emit_into(lhs, Reg(dst));
-                self.code.jump_if_true(Reg(dst), short);
-                self.emit_into(rhs, Reg(dst));
-                self.code.bind(short);
-            }
+            BinOpKind::And => self.with_build_reg(Reg(dst), [rhs], |c, out| {
+                let short = c.code.label();
+                c.emit_into(lhs, out);
+                c.code.jump_if_false(out, short);
+                c.emit_into(rhs, out);
+                c.code.bind(short);
+            }),
+            BinOpKind::Or => self.with_build_reg(Reg(dst), [rhs], |c, out| {
+                let short = c.code.label();
+                c.emit_into(lhs, out);
+                c.code.jump_if_true(out, short);
+                c.emit_into(rhs, out);
+                c.code.bind(short);
+            }),
             BinOpKind::IntArith(op) => {
                 let (a, b) = operands(self);
                 let i = match op {
@@ -1041,8 +1170,9 @@ impl<'e, 'a> FnEmitter<'e, 'a> {
                         self.emit_into_cell(reg, value, arith.as_ref());
                     } else if let Some(kind) = &arith {
                         self.with_scratch(|c, tmp| {
+                            let cur = c.keep_local(reg, &[value]).reg();
                             c.emit_into(value, tmp);
-                            c.emit_arith_kind(kind, reg, tmp, reg);
+                            c.emit_arith_kind(kind, cur, tmp, reg);
                         });
                     } else {
                         self.emit_into(value, reg);
@@ -1057,7 +1187,7 @@ impl<'e, 'a> FnEmitter<'e, 'a> {
             ExprKind::Field { obj, .. } => {
                 let idx = self.em.res.field_idx(target.id).unwrap_or(0);
                 self.in_temps(|c| {
-                    let o = c.emit_value(obj).reg();
+                    let o = c.emit_value_before(obj, &[value]).reg();
                     let tmp = c.regs.scratch().reg();
                     let src = match &arith {
                         Some(kind) => {
@@ -1087,8 +1217,8 @@ impl<'e, 'a> FnEmitter<'e, 'a> {
                 let index_kind = self.em.res.index(target.id).cloned();
                 let is_map = matches!(index_kind, Some(IndexKind::Map));
                 self.in_temps(|c| {
-                    let o = c.emit_value(obj).reg();
-                    let i = c.emit_value(idx).reg();
+                    let o = c.emit_value_before(obj, &[&**idx, value]).reg();
+                    let i = c.emit_value_before(idx, &[value]).reg();
                     let tmp = c.regs.scratch().reg();
                     let src = match &arith {
                         Some(kind) => {
@@ -1170,6 +1300,18 @@ impl<'e, 'a> FnEmitter<'e, 'a> {
     /// faults — behave exactly like `str(x)`), folded left-to-right with
     /// `ConcatStr`.
     fn emit_str_interp(&mut self, parts: &[crate::ast::InterpPart], dst: Reg) {
+        use crate::ast::InterpPart;
+        // The first piece is complete before it is written, so only the
+        // holes after it can see a half-built string.
+        let later = parts.iter().skip(1).filter_map(|p| match p {
+            InterpPart::Hole(h) => Some(&**h),
+            InterpPart::Lit(_) => None,
+        });
+        self.with_build_reg(dst, later, |c, out| c.emit_str_pieces(parts, out));
+    }
+
+    /// Fold the pieces of an interpolated string onto `dst`.
+    fn emit_str_pieces(&mut self, parts: &[crate::ast::InterpPart], dst: Reg) {
         use crate::ast::InterpPart;
         let mut started = false;
         for part in parts {
@@ -1361,7 +1503,8 @@ impl<'e, 'a> FnEmitter<'e, 'a> {
             Some(CallKind::Value) => {
                 // The callee is evaluated *before* the window opens: a
                 // scratch taken after it would sit inside the argument run.
-                let f = self.emit_value(callee).reg();
+                let later: Vec<&Expr> = args.iter().collect();
+                let f = self.emit_value_before(callee, &later).reg();
                 self.with_window(args.len() as u16, |c, w| {
                     c.emit_args_into(args, w);
                     c.push(Instr::CallValue {
@@ -2023,6 +2166,33 @@ mod tests {
         assert!(
             deep > shallow,
             "a nested call needs more registers than a flat one ({deep} vs {shallow})"
+        );
+    }
+
+    /// The number of instructions `main` was emitted as.
+    fn main_len(src: &str) -> usize {
+        let unit = emit(src);
+        let (proto, _) = unit.exports["main"];
+        unit.protos[proto as usize].code.len()
+    }
+
+    /// Keeping the evaluation order costs a copy only where a later operand
+    /// can disturb an earlier one. Everything else still reads and builds
+    /// locals in place.
+    #[test]
+    fn only_a_disturbed_local_is_copied() {
+        const SETUP: &str = "let a = true; let b = true; let x = 1; let y = 1;";
+        let len = |stmt: &str| main_len(&format!("fn main() {{ {SETUP} {stmt}; }}"));
+        assert_eq!(len("a = b && a"), len("a = b && b") + 1);
+        assert_eq!(len("a = b || a"), len("a = b || b") + 1);
+        assert_eq!(len("a = a && b"), len("a = b && b"));
+        // The same count of instructions in the block, on another local.
+        assert_eq!(len("x + { x = 2; 3 }"), len("x + { y = 2; 3 }") + 1);
+        assert_eq!(len("x += { x = 2; 3 }"), len("x += { y = 2; 3 }") + 1);
+        // A closure has locals of its own, numbered from zero as well.
+        assert_eq!(
+            len("a = b && (|p: bool| p)(b)"),
+            len("a = b && (|p: bool| true)(b)")
         );
     }
 
