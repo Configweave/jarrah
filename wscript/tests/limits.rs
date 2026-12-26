@@ -32,11 +32,7 @@ fn refused(src: &str, what: &str) {
     match Context::new().compile(src) {
         Ok(_) => panic!("compiled, but `{what}` was expected"),
         Err(Error::Compile(diags)) => {
-            let shown: Vec<_> = diags
-                .iter()
-                .take(5)
-                .map(|d| (d.code, &d.message))
-                .collect();
+            let shown: Vec<_> = diags.iter().take(5).map(|d| (d.code, &d.message)).collect();
             assert!(
                 matches!(&shown[..], [("E0280", m)] if m.contains(what)),
                 "expected one E0280 with `{what}`, got {shown:?}"
