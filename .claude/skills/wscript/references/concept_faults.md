@@ -10,7 +10,7 @@ Prefer the `Option`-returning APIs where failure is expected.
 
 ## What a fault looks like
 
-`wscript run` renders a fault with the message, a source snippet at the fault site, and a full script stack trace (one frame per call, innermost first, each with `file:line:col`):
+`wscript run` shows the fault message, a source snippet when available, and the stack trace with the innermost call first. For more than 21 frames, it shows the first ten and last ten with a count of omitted frames. The host receives the full trace.
 
 ```text
 Error: list index 10 out of bounds (len 3)

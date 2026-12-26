@@ -10,6 +10,8 @@
 | `int` | `(int\\|float\\|char) -> int` | float truncates; char gives the code point |
 | `float` | `(int\\|float) -> float` |  |
 
+In a literal template, `fmt("{{}} {}", 1)` returns `{} 1`. For a template held in a variable, `fmt` reads escapes from the resulting string value.
+
 `fmt` placeholders take a format spec: `{:[[fill]align][0][width][.prec][type]}` with align `<` `^` `>` and int-only types `x` `X` `b` `o`. Width/precision count characters; `0` zero-pads numbers sign-aware; precision means digits for floats and truncation for strings. Examples: `{:>8}` right-align in 8, `{:.2}` two decimals, `{:04}` zero-pad, `{:x}` hex. Interpolated string literals (`"n = {n}"`) take expressions only — a `:` spec inside a hole is rejected; reach for `fmt` when you need formatting.
 
 ## Related
