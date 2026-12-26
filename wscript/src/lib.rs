@@ -31,8 +31,8 @@ pub use wscript_core::bytecode::CompiledUnit;
 pub use wscript_core::defs::DefTable;
 pub use wscript_core::diag::{Diagnostic, Severity, default_help as diag_default_help};
 pub use wscript_core::host::{
-    Fault, FromValue, HostCtx, HostError, IntoValue, ScriptArgs, ScriptClosure, ScriptOpaque,
-    ScriptType,
+    ConversionLevel, Fault, FromValue, HostCtx, HostError, IntoValue, MAX_CONVERSION_DEPTH,
+    MIN_CONVERSION_DEPTH, ScriptArgs, ScriptClosure, ScriptOpaque, ScriptType,
 };
 pub use wscript_core::module::Module;
 pub use wscript_core::registry::Registry;

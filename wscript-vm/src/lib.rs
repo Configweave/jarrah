@@ -24,7 +24,7 @@ use std::sync::Arc;
 
 use wscript_core::bytecode::{CallTarget, CompiledUnit, FaultCode, Instr};
 use wscript_core::contents::Contents;
-use wscript_core::host::{HostCallable, HostCtx, HostError};
+use wscript_core::host::{HostCallable, HostCtx, HostError, ReservedLevels};
 use wscript_core::registry::{Fingerprint, Registry};
 use wscript_core::value::{Closure, DynObj, Value};
 
@@ -216,6 +216,14 @@ pub struct Vm {
 /// sized to fit a 2 MiB thread stack. An embedder that runs scripts on a
 /// larger stack can set a higher limit.
 pub const REENTRY_DEPTH_LIMIT: usize = 32;
+
+/// The native stack of one nested dispatch loop, with the builtin or host
+/// function that starts it, in levels of a conversion between script and
+/// Rust values (2 KiB each in a debug build). See [`ReservedLevels`].
+const NESTED_LOOP_LEVELS: usize = 15;
+
+/// The same for one level of a structural walk.
+const WALK_LEVELS: usize = 2;
 
 /// Default script call-depth limit (frames, not bytes — script frames
 /// live on the heap-allocated register stack).
@@ -538,6 +546,7 @@ impl Vm {
         depth: usize,
     ) -> Result<Value, RuntimeError> {
         let outer = std::mem::replace(&mut self.walk_depth, depth + 1);
+        let _walk = ReservedLevels::new((depth + 1 - outer) * WALK_LEVELS);
         let result = self.execute_nested(unit, proto, None, &args);
         self.walk_depth = outer;
         result
@@ -559,6 +568,7 @@ impl Vm {
         let entry_depth = self.frames.len();
         self.push_frame(unit, proto, usize::MAX, closure, Args::Values(args))?;
         self.nested_loops += 1;
+        let _loop = ReservedLevels::new(NESTED_LOOP_LEVELS);
         let result = self.execute(entry_depth);
         self.nested_loops -= 1;
         result
