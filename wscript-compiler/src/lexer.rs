@@ -15,6 +15,9 @@ use crate::parser::{MAX_NESTED_LEVELS, nested_too_deeply};
 use crate::token::{StrPart, Token, TokenKind};
 
 pub struct LexOutput {
+    /// Literal templates with doubled braces, before interpolation unescapes
+    /// them. Only a resolved prelude fmt call needs this spelling.
+    pub(crate) templates: Vec<(u32, String)>,
     pub tokens: Vec<Token>,
     pub diags: Vec<Diagnostic>,
     /// Interpolation holes nested past `MAX_NESTED_LEVELS`: E0114 is in
@@ -31,6 +34,7 @@ pub fn lex(src: &str) -> LexOutput {
 /// space (see `wscript_core::source_map`).
 pub fn lex_at(src: &str, base: u32) -> LexOutput {
     let mut out = Lexer {
+        templates: Vec::new(),
         src,
         bytes: src.as_bytes(),
         pos: 0,
@@ -42,6 +46,9 @@ pub fn lex_at(src: &str, base: u32) -> LexOutput {
     }
     .run();
     if base != 0 {
+        for (offset, _) in &mut out.templates {
+            *offset += base;
+        }
         for t in &mut out.tokens {
             shift_token(t, base);
         }
@@ -78,6 +85,7 @@ enum Delim {
 }
 
 struct Lexer<'s> {
+    templates: Vec<(u32, String)>,
     src: &'s str,
     bytes: &'s [u8],
     pos: usize,
@@ -139,6 +147,7 @@ impl<'s> Lexer<'s> {
             span: Span::new(end, end),
         });
         LexOutput {
+            templates: self.templates,
             tokens: self.tokens,
             diags: self.diags,
             depth_exceeded: self.depth_exceeded,
@@ -213,6 +222,8 @@ impl<'s> Lexer<'s> {
     fn string_lit(&mut self, start: usize) {
         self.pos += 1;
         let mut value = String::new();
+        let mut template = String::new();
+        let mut copied = 0;
         let mut parts: Vec<StrPart> = Vec::new();
         loop {
             match self.bytes.get(self.pos) {
@@ -241,12 +252,13 @@ impl<'s> Lexer<'s> {
                 // Interpolation. Escapes and fmt-template compatibility:
                 // `{{`/`}}` are literal braces, `{}` and `{:spec}` stay
                 // literal text (fmt placeholders), `{expr}` is a hole.
-                Some(b'{') if self.peek(1) == Some(b'{') => {
-                    value.push('{');
-                    self.pos += 2;
-                }
-                Some(b'}') if self.peek(1) == Some(b'}') => {
-                    value.push('}');
+                Some(&brace) if matches!(brace, b'{' | b'}') && self.peek(1) == Some(brace) => {
+                    value.push(brace as char);
+                    if parts.is_empty() {
+                        template.push_str(&value[copied..]);
+                        template.push(brace as char);
+                        copied = value.len();
+                    }
                     self.pos += 2;
                 }
                 Some(b'{') if matches!(self.peek(1), Some(b'}') | Some(b':')) => {
@@ -268,6 +280,10 @@ impl<'s> Lexer<'s> {
             }
         }
         if parts.is_empty() {
+            if copied != 0 {
+                template.push_str(&value[copied..]);
+                self.templates.push((start as u32, template));
+            }
             // Fast path: a plain string — identical tokens to before.
             self.push(TokenKind::Str(value), start);
         } else {

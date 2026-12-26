@@ -69,7 +69,7 @@ pub fn parse_file(src: &str, base: u32, next_id: &mut NodeId) -> ParseOutput {
         depth_exceeded: false,
         lexer_depth_exceeded: lexed.depth_exceeded,
     };
-    let file = parser.source_file();
+    let file = parser.source_file(lexed.templates);
     *next_id = parser.next_id;
     ParseOutput {
         file,
@@ -488,7 +488,7 @@ impl Parser {
 
     // ------------------------------------------------------------- items
 
-    fn source_file(&mut self) -> SourceFile {
+    fn source_file(&mut self, templates: Vec<(u32, String)>) -> SourceFile {
         let mut items = Vec::new();
         loop {
             let doc = self.collect_docs();
@@ -500,7 +500,10 @@ impl Parser {
                 None => self.sync_to_item(),
             }
         }
-        SourceFile { items }
+        SourceFile {
+            items,
+            templates: templates.into_iter().collect(),
+        }
     }
 
     /// Skip tokens until something that can plausibly start an item.

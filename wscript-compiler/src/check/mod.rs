@@ -325,6 +325,8 @@ pub struct Derives {
 /// value) and have their own space: [`PatLowering`].
 #[derive(Debug, Clone)]
 pub enum Lowering {
+    /// A prelude fmt template whose brace escapes the VM consumes.
+    FmtTemplate(String),
     Var(VarRes),
     Path(PathRes),
     Call(CallKind),

@@ -69,6 +69,16 @@ fn pane_module() -> Module {
 // ------------------------------------------------- function registration
 
 #[test]
+fn fmt_literal_keeps_brace_escapes() {
+    let ctx = Context::new();
+    let unit = ctx
+        .compile(r#"fn main() -> string { fmt("{{}} {}", 1) + "{{}}" }"#)
+        .unwrap();
+    let result: String = Vm::new(&ctx).call_unit(&unit, "main", ()).unwrap();
+    assert_eq!(result, "{} 1{}");
+}
+
+#[test]
 fn host_fns_and_consts() {
     let ctx = Context::new().module(term_module());
     let unit = ctx
