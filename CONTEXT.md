@@ -230,11 +230,19 @@ out of one, and the escape into native code (host function or builtin) that can
 spend fuel without moving the pc at all. The unit **fuel** is charged in: each
 transfer pays for the straight-line run of instructions that ends at it.
 
-**Fuel** — an execution budget in dispatched instructions, bounding runaway
-scripts deterministically. The tank belongs to the VM and depletes across calls.
+**Fuel** — an execution budget in dispatched instructions, copied bytes and
+copied elements, bounding runaway scripts deterministically. The tank belongs to the VM and depletes across calls.
 Charged at control-transfer points rather than per instruction, so exhaustion
 surfaces at the end of the current straight-line run. Structural operations
-(deep equality, clone, display) additionally charge per value visited.
+(deep equality, clone, display) additionally charge per value visited, and an
+operator or builtin that copies a string, list or map charges 1 for each byte or
+element, before it makes the copy.
+
+**Memory limit** — an optional number of bytes that the values of scripts may
+take (`VmConfig::memory_limit`). The VM keeps a **ledger** with an entry for each
+live object (`wscript-vm/src/memory.rs`); a **sweep** of it drops the dead ones
+when the sum passes the limit, and the script faults when the live ones are still
+too much.
 
 **Fault** — a runtime error (`ScriptFault`): a message, a span and a **trace** of
 frames. Trappable by the host. Distinct from a **diagnostic**, which is

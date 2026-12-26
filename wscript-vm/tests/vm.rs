@@ -63,6 +63,153 @@ fn call_depth_limit_zero_faults_immediately() {
     assert!(vm.call_name(&unit, "main", vec![]).is_err());
 }
 
+/// Run `main` of `src`, which recurses without end through native code, on a
+/// thread with the default stack of a Rust thread (2 MiB). It must end in the
+/// fault of the call depth limit, and the VM must be usable after it.
+fn assert_native_recursion_faults(src: &str) {
+    assert_faults_on_a_small_stack(src, "stack overflow: too many nested calls");
+}
+
+fn assert_faults_on_a_small_stack(src: &str, message: &'static str) {
+    let src = format!("{src}\nfn ok() -> int {{ [1, 2].map(|x: int| x + 1).len() }}");
+    std::thread::Builder::new()
+        .stack_size(2 * 1024 * 1024)
+        .spawn(move || {
+            let unit = compile(&src);
+            for fuel in [None, Some(100_000_000)] {
+                let mut vm = vm();
+                vm.set_fuel(fuel);
+                // More than one time: a fault must give its levels back.
+                for _ in 0..3 {
+                    let err = vm.call_name(&unit, "main", vec![]).unwrap_err();
+                    assert_eq!(err.message, message);
+                    assert!(err.span.is_some());
+                    assert_eq!(err.trace.last().unwrap().function, "main");
+                    let v = vm.call_name(&unit, "ok", vec![]).unwrap();
+                    assert!(matches!(v, wscript_core::value::Value::Int(2)));
+                }
+            }
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[test]
+fn recursion_through_a_builtin_faults() {
+    assert_native_recursion_faults(
+        "fn f(n: int) -> int { [n].map(|x: int| f(x + 1)).len() }\n\
+         fn main() -> int { f(0) }",
+    );
+}
+
+#[test]
+fn recursion_through_a_comparator_faults() {
+    assert_native_recursion_faults(
+        "fn f(n: int) -> int {\n\
+             let l = [n, n]\n\
+             l.sort_by(|a: int, b: int| f(a + b))\n\
+             0\n\
+         }\n\
+         fn main() -> int { f(0) }",
+    );
+}
+
+#[test]
+fn recursion_through_a_display_impl_faults() {
+    assert_native_recursion_faults(
+        "struct S { n: int }\n\
+         impl Display for S { fn fmt(self) -> string { str(self) } }\n\
+         fn main() -> string { str(S { n: 1 }) }",
+    );
+}
+
+#[test]
+fn recursion_through_an_eq_impl_faults() {
+    assert_native_recursion_faults(
+        "struct S { n: int }\n\
+         impl Eq for S {\n\
+             fn eq(self, other: S) -> bool { [S { n: 1 }] == [S { n: 1 }] }\n\
+         }\n\
+         fn main() -> bool { S { n: 1 } == S { n: 1 } }",
+    );
+}
+
+#[test]
+fn recursion_through_an_ord_impl_faults() {
+    assert_native_recursion_faults(
+        "struct S { n: int }\n\
+         impl Ord for S {\n\
+             fn cmp(self, other: S) -> int {\n\
+                 let l = [S { n: 1 }, S { n: 2 }]\n\
+                 l.sort()\n\
+                 0\n\
+             }\n\
+         }\n\
+         fn main() -> bool { S { n: 1 } < S { n: 1 } }",
+    );
+}
+
+/// The most native stack that recursion can use: the lists between two
+/// levels take nearly all of the nesting that structural walks may have, and
+/// the recursion still gets to the limit of nested calls.
+#[test]
+fn recursion_through_impls_and_nested_values_faults() {
+    assert_native_recursion_faults(
+        "struct S { n: int }\n\
+         impl Display for S { fn fmt(self) -> string { str([[[[[self]]]]]) } }\n\
+         fn main() -> string { str(S { n: 1 }) }",
+    );
+    assert_native_recursion_faults(
+        "struct S { n: int }\n\
+         impl Eq for S {\n\
+             fn eq(self, other: S) -> bool { [[[[[S { n: 1 }]]]]] == [[[[[S { n: 1 }]]]]] }\n\
+         }\n\
+         fn main() -> bool { S { n: 1 } == S { n: 1 } }",
+    );
+}
+
+/// The nesting limit of structural walks holds for the walks of all levels
+/// together, not for each level again.
+#[test]
+fn nested_walks_share_one_nesting_limit() {
+    assert_faults_on_a_small_stack(
+        "struct S { n: int }\n\
+         impl Display for S { fn fmt(self) -> string { str([[[[[[[[[[self]]]]]]]]]]) } }\n\
+         fn main() -> string { str(S { n: 1 }) }",
+        "value nesting too deep (cyclic value?)",
+    );
+}
+
+#[test]
+fn nested_calls_within_the_limit_work() {
+    let unit = compile(
+        "struct Node { next: Option[Node] }\n\
+         impl Display for Node {\n\
+             fn fmt(self) -> string {\n\
+                 match self.next { Some(n) => \"o{n}\", None => \"x\" }\n\
+             }\n\
+         }\n\
+         fn count(n: int) -> int {\n\
+             if n == 0 { 0 } else { [n].map(|x: int| count(x - 1)).sum() + 1 }\n\
+         }\n\
+         fn chain(n: int) -> string {\n\
+             let node = Node { next: None }\n\
+             for i in 1..n { node = Node { next: Some(node) } }\n\
+             str(node)\n\
+         }",
+    );
+    let limit = wscript_vm::REENTRY_DEPTH_LIMIT as i64;
+    let call = |name: &str, n: i64| {
+        let v = wscript_core::value::Value::Int(n);
+        vm().call_name(&unit, name, vec![v])
+    };
+    assert!(call("count", limit).is_ok());
+    assert!(call("count", limit + 1).is_err());
+    assert!(call("chain", limit).is_ok());
+    assert!(call("chain", limit + 1).is_err());
+}
+
 #[test]
 fn fuel_exhaustion_faults_and_reads_zero() {
     let unit = compile("fn main() -> int {\n    let n = 0\n    while true { n = n + 1 }\n    n\n}");

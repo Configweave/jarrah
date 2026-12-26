@@ -662,6 +662,49 @@ fn host_script_ping_pong_faults_trappably() {
     assert_eq!(n, 3);
 }
 
+/// Host callbacks and closures of builtins count against one limit, and the
+/// recursion fits on the default stack of a Rust thread (2 MiB).
+#[test]
+fn recursion_through_host_and_builtin_faults_trappably() {
+    std::thread::Builder::new()
+        .stack_size(2 * 1024 * 1024)
+        .spawn(|| {
+            let ctx = Context::new().module(callback_module());
+            let unit = ctx
+                .compile(
+                    "use cbs\n\
+                     fn ping(x: int) -> int {\n\
+                         [x].map(|y: int| cbs::reenter(|z| ping(z), y)).len()\n\
+                     }\n\
+                     fn main() -> int { ping(1) }",
+                )
+                .unwrap();
+            // The kinds of call alternate, `map` first: after an odd number
+            // the next one is the host callback, after an even number `map`.
+            for (limit, message) in [
+                (3, "host re-entry too deep"),
+                (4, "stack overflow: too many nested calls"),
+                (
+                    wscript::REENTRY_DEPTH_LIMIT,
+                    "stack overflow: too many nested calls",
+                ),
+            ] {
+                let mut vm = Vm::with_config(
+                    &ctx,
+                    wscript::VmConfig {
+                        reentry_depth: limit,
+                        ..Default::default()
+                    },
+                );
+                let err = vm.call_unit::<_, i64>(&unit, "main", ()).unwrap_err();
+                assert!(err.to_string().contains(message), "{limit}: {err}");
+            }
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
 // ------------------------------------------------ multi-file imports
 
 /// In-memory [`wscript::SourceResolver`] for tests.
