@@ -1034,7 +1034,9 @@ impl<'a> Checker<'a> {
                 self.out.set_lowering(e.id, Lowering::Call(CallKind::Value));
                 sig.ret.clone()
             }
-            Type::Error | Type::Never => Type::Error,
+            Type::Error => Type::Error,
+            // The operand never yields a value, so neither does this.
+            Type::Never => Type::Never,
             other => {
                 let ts = self.ty_str(&other);
                 self.error_help(
@@ -1719,7 +1721,9 @@ impl<'a> Checker<'a> {
         let recv_ty = self.check_expr(recv, None);
         let rt = self.resolve(&recv_ty);
         match &rt {
-            Type::Error | Type::Never => Type::Error,
+            Type::Error => Type::Error,
+            // The operand never yields a value, so neither does this.
+            Type::Never => Type::Never,
             Type::Var(_) => {
                 self.error_help(
                     "E0241",
@@ -2073,7 +2077,9 @@ impl<'a> Checker<'a> {
                 },
                 DefKind::Trait(_) => Type::Error,
             },
-            Type::Error | Type::Never => Type::Error,
+            Type::Error => Type::Error,
+            // The operand never yields a value, so neither does this.
+            Type::Never => Type::Never,
             other => {
                 let ts = self.ty_str(other);
                 let fname = name.name.clone();
@@ -2142,7 +2148,7 @@ impl<'a> Checker<'a> {
             }
             Type::Error | Type::Never => {
                 self.check_expr(idx, None);
-                Type::Error
+                rt
             }
             other => {
                 let ts = self.ty_str(other);
@@ -2242,7 +2248,14 @@ impl<'a> Checker<'a> {
                         self.check_lit_fields_poison(fields);
                         return Type::Error;
                     }
-                    DefKind::Trait(_) => {
+                    DefKind::Trait(t) => {
+                        let name = t.name.clone();
+                        self.error_help(
+                            "E0246",
+                            e.span,
+                            format!("`{name}` is a trait, not a struct"),
+                            format!("construct a type that has an `impl {name} for ...` block"),
+                        );
                         self.check_lit_fields_poison(fields);
                         return Type::Error;
                     }
@@ -2372,7 +2385,7 @@ impl<'a> Checker<'a> {
                 Type::List(t) => (ForKind::List, *t),
                 Type::Map(k, _) => (ForKind::MapKeys, *k),
                 Type::Str => (ForKind::StrChars, Type::Char),
-                Type::Error | Type::Never => (ForKind::List, Type::Error),
+                t @ (Type::Error | Type::Never) => (ForKind::List, t),
                 other => {
                     let ts = self.ty_str(&other);
                     self.error_help(
@@ -2448,7 +2461,9 @@ impl<'a> Checker<'a> {
                 self.out.set_lowering(e.id, Lowering::Try(TryKind::Result));
                 *payload
             }
-            Type::Error | Type::Never => Type::Error,
+            Type::Error => Type::Error,
+            // The operand never yields a value, so neither does this.
+            Type::Never => Type::Never,
             other => {
                 let ts = self.ty_str(&other);
                 self.error_help(

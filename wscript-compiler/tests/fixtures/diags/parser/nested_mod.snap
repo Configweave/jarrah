@@ -1,0 +1,12 @@
+E0270  1:5-1:10
+  `mod` blocks are only valid in `.wscripti` interface files
+  help: modules are registered by the host (PRD §3.9); scripts import them with `use`
+
+E0102  2:5-2:8
+  a `mod` block cannot contain another `mod` block
+  help: close the outer block with `}` first; module blocks are not nested
+
+E0220  6:20-6:27
+  type mismatch: expected `int`, found `string`
+  help: function body does not match the declared return type
+

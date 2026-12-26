@@ -215,7 +215,9 @@ impl<'s> Lexer<'s> {
         }
         // A block comment spanning lines still separates statements.
         if saw_newline {
-            self.emit_newline(self.pos.saturating_sub(1));
+            // The token covers the final `/`. An unterminated comment ends
+            // with any character, so there the token is empty.
+            self.emit_newline(self.pos - usize::from(depth == 0));
         }
     }
 
@@ -400,10 +402,12 @@ impl<'s> Lexer<'s> {
         }
         self.hole_depth -= 1;
         let mut toks = self.tokens.split_off(mark);
-        let end = self.pos as u32;
+        // At the closing `}`, or where a hole without one stops.
+        let closed = self.bytes[self.pos - 1] == b'}';
+        let end = (self.pos - usize::from(closed)) as u32;
         toks.push(Token {
             kind: TokenKind::Eof,
-            span: Span::new(end.saturating_sub(1), end.saturating_sub(1)),
+            span: Span::new(end, end),
         });
         toks
     }
@@ -753,6 +757,30 @@ mod tests {
     fn newline_significant_in_braces() {
         let ks = kinds("{ a\nb }");
         assert!(ks.contains(&TokenKind::Newline));
+    }
+
+    /// A token must not start inside a character.
+    #[test]
+    fn newline_after_an_unterminated_comment_is_on_a_character() {
+        for src in ["/*\n */", "/*\n é"] {
+            for t in lex(src).tokens {
+                assert!(src.is_char_boundary(t.span.lo as usize), "{src:?}: {t:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_unterminated_hole_ends_on_a_character() {
+        for (src, end) in [("\"{é", 4), ("\"{é\n", 4), ("\"{é}\"", 4)] {
+            let token = lex(src).tokens.remove(0);
+            let TokenKind::StrInterp(parts) = token.kind else {
+                panic!("{src:?}: {token:?}");
+            };
+            let Some(StrPart::Hole(hole)) = parts.last() else {
+                panic!("{src:?}: {parts:?}");
+            };
+            assert_eq!(hole.last().unwrap().span, Span::new(end, end), "{src:?}");
+        }
     }
 
     #[test]

@@ -976,6 +976,13 @@ mod tests {
         assert_eq!(ty_at("fn main() {\n~\n}\n"), None);
     }
 
+    /// A unit family is empty while its table is being typed.
+    #[test]
+    fn completions_offer_a_unit_family_without_units() {
+        let labels = labels_at("units Span: int {}\nfn main() {\n    ~\n}\n");
+        assert!(labels.contains(&"Span".to_string()));
+    }
+
     /// The whole point of the enumerable tables: every combinator the
     /// checker knows is offered, including the fourteen that were missing
     /// while the editor kept its own copy of the list.

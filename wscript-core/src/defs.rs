@@ -91,8 +91,12 @@ impl UnitDef {
         self.units.iter().find(|(n, _)| n == unit).map(|(_, f)| *f)
     }
 
+    /// The unit that values are stored in. A family without one is an error
+    /// (E0267), but the checker and the editor still ask about it: `?`.
     pub fn base_name(&self) -> &str {
-        &self.units[self.base_unit].0
+        self.units
+            .get(self.base_unit)
+            .map_or("?", |(name, _)| name.as_str())
     }
 
     /// Units ordered largest factor first — the search order used when
