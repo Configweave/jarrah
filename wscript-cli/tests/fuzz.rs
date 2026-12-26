@@ -389,6 +389,15 @@ fn check_script(session: &Session, src: &str) -> Result<bool, Failure> {
         &analysis.source_map,
         &analysis.sources,
     )?;
+    // What an editor asks while the user types.
+    let mut caret = src.len() / 2;
+    while !src.is_char_boundary(caret) {
+        caret -= 1;
+    }
+    let editor = analysis.editor(session.registry());
+    editor.symbol_at(caret as u32);
+    editor.completions_at(caret as u32);
+
     let is_error = |d: &Diagnostic| d.severity == Severity::Error;
     if analysis.parse.diags.iter().any(is_error) || analysis.check.diags.iter().any(is_error) {
         return Ok(false);
@@ -445,11 +454,10 @@ struct Run {
     alive: Sender<()>,
 }
 
-#[derive(Default)]
 struct Report {
     cases: u64,
     compiled: u64,
-    slowest: (Duration, u64),
+    slowest: (Duration, Input),
     /// For each kind of failure the case, the shortest input and the detail.
     failures: BTreeMap<String, (u64, Input, String)>,
 }
@@ -463,7 +471,12 @@ impl Run {
     }
 
     fn cases(&self, corpus: &Corpus, seed: u64, cases: u64, time: Duration) -> Report {
-        let mut report = Report::default();
+        let mut report = Report {
+            cases: 0,
+            compiled: 0,
+            slowest: (Duration::ZERO, Input::Script(String::new())),
+            failures: BTreeMap::new(),
+        };
         let start = Instant::now();
         while report.cases < cases && start.elapsed() < time {
             let case = report.cases;
@@ -471,7 +484,9 @@ impl Run {
             let input = corpus.input(seed, case);
             let begin = Instant::now();
             let result = self.try_input(&input);
-            report.slowest = report.slowest.max((begin.elapsed(), case));
+            if begin.elapsed() > report.slowest.0 {
+                report.slowest = (begin.elapsed(), input.clone());
+            }
             match result {
                 Ok(compiled) => report.compiled += u64::from(compiled),
                 Err(f) => {
@@ -609,9 +624,12 @@ fn random_source_text_does_not_break_the_compiler() {
     let _ = std::fs::remove_file(&current);
 
     println!(
-        "seed {seed}: {} cases, {} compiled, slowest {:?} (case {})",
-        report.cases, report.compiled, report.slowest.0, report.slowest.1
+        "seed {seed}: {} cases, {} compiled, slowest {:?}",
+        report.cases, report.compiled, report.slowest.0
     );
+    // To look at when a case takes much longer than the others.
+    let slowest = tmp.join(format!("fuzz-{seed}-slowest.wscript"));
+    std::fs::write(slowest, report.slowest.1.text()).expect("target/tmp is writable");
     let mut text = String::new();
     for (n, (kind, (case, input, detail))) in report.failures.iter().enumerate() {
         let path = tmp.join(format!("fuzz-{seed}-failure-{n}.wscript"));

@@ -215,7 +215,9 @@ impl<'s> Lexer<'s> {
         }
         // A block comment spanning lines still separates statements.
         if saw_newline {
-            self.emit_newline(self.pos.saturating_sub(1));
+            // The token covers the final `/`. An unterminated comment ends
+            // with any character, so there the token is empty.
+            self.emit_newline(self.pos - usize::from(depth == 0));
         }
     }
 
@@ -753,6 +755,16 @@ mod tests {
     fn newline_significant_in_braces() {
         let ks = kinds("{ a\nb }");
         assert!(ks.contains(&TokenKind::Newline));
+    }
+
+    /// A token must not start inside a character.
+    #[test]
+    fn newline_after_an_unterminated_comment_is_on_a_character() {
+        for src in ["/*\n */", "/*\n é"] {
+            for t in lex(src).tokens {
+                assert!(src.is_char_boundary(t.span.lo as usize), "{src:?}: {t:?}");
+            }
+        }
     }
 
     #[test]
