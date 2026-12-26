@@ -395,12 +395,16 @@ impl Eq for Same {
     fn eq(self, other: Same) -> bool {
         if self.n == 1 { return convert(self.v) > 0 }
         // Two values: a value is equal to itself without a call.
-        let n = self.n - 1
-        [[[[[Same { n: n, v: self.v }]]]]] == [[[[[Same { n: n, v: self.v }]]]]]
+        let a = Same { n: self.n - 1, v: self.v }
+        let b = Same { n: self.n - 1, v: self.v }
+        let equal = [[[[[a]]]]] == [[[[[b]]]]]
+        equal
     }
 }
 fn equals(n: int, v: Value) -> int {
-    if Same { n: n, v: v } == Same { n: n, v: v } { 1 } else { 0 }
+    let a = Same { n: n, v: v }
+    let b = Same { n: n, v: v }
+    if a == b { 1 } else { 0 }
 }
 "#;
 
