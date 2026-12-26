@@ -13,6 +13,8 @@ Strings are immutable; every method returns a new value. `len`, `slice`, `find` 
 | Slice | `chars` `slice` |
 | Parse | `parse_int` `parse_float` (return `Option`) |
 
+`pad_left` and `pad_right` count characters. They use the first padding character or a space for empty padding. Both methods and `repeat` raise a runtime fault if the new string would exceed 64 MiB in UTF-8.
+
 ## Related
 
 - [Strings](../references/concept_strings.md)

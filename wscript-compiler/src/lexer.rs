@@ -11,11 +11,15 @@
 use wscript_core::diag::Diagnostic;
 use wscript_core::span::Span;
 
+use crate::parser::{MAX_NESTED_LEVELS, nested_too_deeply};
 use crate::token::{StrPart, Token, TokenKind};
 
 pub struct LexOutput {
     pub tokens: Vec<Token>,
     pub diags: Vec<Diagnostic>,
+    /// Interpolation holes nested past `MAX_NESTED_LEVELS`: E0114 is in
+    /// `diags`, and the rest of the file was skipped.
+    pub depth_exceeded: bool,
 }
 
 pub fn lex(src: &str) -> LexOutput {
@@ -33,6 +37,8 @@ pub fn lex_at(src: &str, base: u32) -> LexOutput {
         tokens: Vec::new(),
         diags: Vec::new(),
         delims: Vec::new(),
+        hole_depth: 0,
+        depth_exceeded: false,
     }
     .run();
     if base != 0 {
@@ -78,6 +84,11 @@ struct Lexer<'s> {
     tokens: Vec<Token>,
     diags: Vec<Diagnostic>,
     delims: Vec<Delim>,
+    /// How many interpolation holes enclose the cursor. `string_lit` and
+    /// `lex_hole` recurse once per level.
+    hole_depth: u32,
+    /// See [`LexOutput::depth_exceeded`].
+    depth_exceeded: bool,
 }
 
 impl<'s> Lexer<'s> {
@@ -130,6 +141,7 @@ impl<'s> Lexer<'s> {
         LexOutput {
             tokens: self.tokens,
             diags: self.diags,
+            depth_exceeded: self.depth_exceeded,
         }
     }
 
@@ -204,6 +216,8 @@ impl<'s> Lexer<'s> {
         let mut parts: Vec<StrPart> = Vec::new();
         loop {
             match self.bytes.get(self.pos) {
+                // The skip to EOF cut this literal short, not the author.
+                None if self.depth_exceeded => break,
                 None | Some(b'\n') => {
                     self.diags.push(
                         Diagnostic::error(
@@ -270,11 +284,25 @@ impl<'s> Lexer<'s> {
     /// with absolute spans, `Eof`-terminated. Ends at the matching `}`
     /// at brace depth 0. A single `:` at depth 0 is reserved for future
     /// format specs and rejected.
+    ///
+    /// Past `MAX_NESTED_LEVELS` this reports E0114 and jumps to EOF, as
+    /// the parser does; the enclosing literals then end without errors of
+    /// their own.
     fn lex_hole(&mut self, lit_start: usize) -> Vec<Token> {
         let mark = self.tokens.len();
+        if self.hole_depth >= MAX_NESTED_LEVELS {
+            self.diags
+                .push(nested_too_deeply(self.span_from(self.pos - 1)));
+            self.depth_exceeded = true;
+            self.pos = self.bytes.len();
+        }
+        self.hole_depth += 1;
         let mut depth = 0i32;
         loop {
             let Some(c) = self.bytes.get(self.pos).copied() else {
+                if self.depth_exceeded {
+                    break;
+                }
                 self.diags.push(
                     Diagnostic::error(
                         "E0004",
@@ -354,6 +382,7 @@ impl<'s> Lexer<'s> {
                 }
             }
         }
+        self.hole_depth -= 1;
         let mut toks = self.tokens.split_off(mark);
         let end = self.pos as u32;
         toks.push(Token {
@@ -366,17 +395,18 @@ impl<'s> Lexer<'s> {
     /// Consume a `\x` escape (cursor on the backslash).
     fn escape(&mut self, lit_start: usize) -> Option<char> {
         self.pos += 1; // backslash
-        let c = *self.bytes.get(self.pos)?;
-        self.pos += 1;
+        // A whole character, so the cursor stays on a character boundary.
+        let c = self.src[self.pos..].chars().next()?;
+        self.pos += c.len_utf8();
         match c {
-            b'n' => Some('\n'),
-            b't' => Some('\t'),
-            b'r' => Some('\r'),
-            b'0' => Some('\0'),
-            b'\\' => Some('\\'),
-            b'"' => Some('"'),
-            b'\'' => Some('\''),
-            b'u' => {
+            'n' => Some('\n'),
+            't' => Some('\t'),
+            'r' => Some('\r'),
+            '0' => Some('\0'),
+            '\\' => Some('\\'),
+            '"' => Some('"'),
+            '\'' => Some('\''),
+            'u' => {
                 // \u{1F600}
                 if self.bytes.get(self.pos) != Some(&b'{') {
                     self.diags.push(
@@ -429,7 +459,7 @@ impl<'s> Lexer<'s> {
                     Diagnostic::error(
                         "E0004",
                         self.span_from(lit_start),
-                        format!("unknown escape sequence `\\{}`", other as char),
+                        format!("unknown escape sequence `\\{other}`"),
                     )
                     .with_help("supported escapes: \\n \\t \\r \\0 \\\\ \\\" \\' \\u{...}"),
                 );
@@ -740,5 +770,51 @@ mod tests {
     #[test]
     fn string_escapes() {
         assert_eq!(kinds(r#""a\nb\u{41}""#)[0], TokenKind::Str("a\nbA".into()));
+    }
+
+    /// The backslash takes the whole character after it, so lexing goes on
+    /// at the next one — also when there is no next one.
+    #[test]
+    fn unknown_escape_of_a_multi_byte_character() {
+        for c in ["é", "€", "😀"] {
+            for (src, span) in [
+                (format!("\"\\{c}\""), c.len() + 3),
+                (format!("'\\{c}'"), c.len() + 3),
+                (format!("\"\\{c}"), c.len() + 2),
+                (format!("'\\{c}"), c.len() + 2),
+            ] {
+                let out = lex(&src);
+                let d = &out.diags[0];
+                assert_eq!(d.code, "E0004", "{src}");
+                assert_eq!(d.message, format!("unknown escape sequence `\\{c}`"));
+                assert_eq!(d.span, Span::new(0, c.len() as u32 + 2), "{src}");
+                assert_eq!(out.tokens[0].span, Span::new(0, span as u32), "{src}");
+            }
+        }
+        // The text around the escape survives.
+        assert_eq!(kinds("\"a\\éb\"")[0], TokenKind::Str("ab".into()));
+    }
+
+    #[test]
+    fn nested_holes_stop_at_the_limit() {
+        let nested = |n: usize| format!("{}1{}", "\"{".repeat(n), "}\"".repeat(n));
+        let max = MAX_NESTED_LEVELS as usize;
+
+        let at = lex(&nested(max));
+        assert!(!at.depth_exceeded);
+        assert!(at.diags.is_empty(), "{:?}", at.diags);
+
+        // One error, at the brace that went too deep, and none for the
+        // literals the skip left open.
+        let over = lex(&nested(max + 1));
+        assert!(over.depth_exceeded);
+        assert_eq!(over.diags.len(), 1, "{:?}", over.diags);
+        assert_eq!(over.diags[0].code, "E0114");
+        let brace = 2 * max as u32 + 1;
+        assert_eq!(over.diags[0].span, Span::new(brace, brace + 1));
+
+        // Holes side by side do not nest.
+        let wide = lex(&format!("\"{}\"", "{1}".repeat(max * 2)));
+        assert!(wide.diags.is_empty(), "{:?}", wide.diags);
     }
 }
