@@ -21,6 +21,8 @@ match child.parent {
 
 `weak(x)` (prelude) makes a `weak[T]` from a reference value; `w.upgrade()` returns `Option[T]` — `None` once the strong references are gone. If children hold \*strong\* references to parents and vice versa, that memory is not reclaimed until the VM is dropped; use `weak[T]` for back-references.
 
+Values can nest to any depth and still be released: dropping the last reference to a list of 1,000,000 linked nodes does not use up the native stack.
+
 ## Related
 
 - [Reference Semantics](../references/concept_reference_semantics.md)
