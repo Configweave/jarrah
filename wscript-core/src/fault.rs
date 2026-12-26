@@ -15,7 +15,9 @@ pub struct TraceFrame {
     /// Span of the instruction the frame was executing when the fault
     /// propagated through it — the fault site for the innermost frame,
     /// the call site for outer frames. `None` when no span is available
-    /// (e.g. a synthetic `<host function>` frame).
+    /// (e.g. a synthetic `<host function>` frame), or when the frame runs
+    /// code of another unit than the one the host called: a span is only
+    /// meaningful with the source map of its own unit.
     pub span: Option<Span>,
 }
 

@@ -35,6 +35,19 @@ pub struct ParseOutput {
 const MAX_NESTING_BUDGET: u32 = 500;
 const RECURSION_COST: u32 = 5;
 
+/// The nesting budget in whole recursion levels. The lexer holds nested
+/// interpolation holes to it: each hole costs the parser at least one
+/// level, so the lexer never rejects source the parser would accept.
+pub(crate) const MAX_NESTED_LEVELS: u32 = MAX_NESTING_BUDGET / RECURSION_COST;
+
+/// The E0114 that the lexer and the parser both report.
+pub(crate) fn nested_too_deeply(span: Span) -> Diagnostic {
+    Diagnostic::error("E0114", span, "code is nested too deeply").with_help(
+        "the compiler allows about 100 nested levels (500 chained operations); \
+         split this into smaller statements",
+    )
+}
+
 pub fn parse(src: &str) -> ParseOutput {
     let mut next_id = 0;
     parse_file(src, 0, &mut next_id)
@@ -54,6 +67,7 @@ pub fn parse_file(src: &str, base: u32, next_id: &mut NodeId) -> ParseOutput {
         no_struct_lit: false,
         depth: 0,
         depth_exceeded: false,
+        lexer_depth_exceeded: lexed.depth_exceeded,
     };
     let file = parser.source_file();
     *next_id = parser.next_id;
@@ -78,6 +92,9 @@ struct Parser {
     /// Tripped `MAX_NESTING_BUDGET`: the rest of the file was skipped and
     /// further diagnostics are suppressed.
     depth_exceeded: bool,
+    /// The lexer reported E0114 already. The parser still trips on the
+    /// same literal when it gets there, and must not report it again.
+    lexer_depth_exceeded: bool,
 }
 
 /// The bracket pair around a delimited list.
@@ -317,14 +334,10 @@ impl Parser {
         if self.depth < MAX_NESTING_BUDGET {
             return false;
         }
-        let span = self.span();
-        self.error_help(
-            "E0114",
-            span,
-            "code is nested too deeply",
-            "the compiler allows about 100 nested levels (500 chained operations); \
-             split this into smaller statements",
-        );
+        if !self.depth_exceeded && !self.lexer_depth_exceeded {
+            let span = self.span();
+            self.diags.push(nested_too_deeply(span));
+        }
         self.depth_exceeded = true;
         self.pos = self.tokens.len() - 1;
         true

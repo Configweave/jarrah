@@ -4,10 +4,12 @@
 //! the VM reads implementations (PRD §2's key invariant).
 
 use std::collections::HashMap;
+use std::fmt::Write as _;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 
 use crate::bytecode::Const;
-use crate::defs::{DefId, DefTable};
+use crate::defs::{DefId, DefTable, FIRST_FREE_DEF};
 use crate::host::HostCallable;
 use crate::types::{FnSig, Type};
 
@@ -78,7 +80,7 @@ pub struct ModuleDef {
 
 /// Which of the two ways a host registration is addressed from a script:
 /// `math::atan2` or `value.get(k)`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum HostKind {
     /// A module function — `owner::name`.
     Fn,
@@ -123,6 +125,31 @@ impl HostRef<'_> {
             HostKind::Method => ".",
         };
         format!("{}{sep}{}", self.owner, self.decl.name)
+    }
+}
+
+/// Identifies what a compiled unit relies on: which host function has which
+/// index and signature, and which host type has which id.
+///
+/// It is computed from the registrations, not handed out per registry, so
+/// contexts built by the same registrations in the same order (one per
+/// thread, say) can run each other's units. Constants are left out: they are
+/// folded into the unit. Only comparable within one process, because host
+/// types are identified by their Rust `TypeId`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Fingerprint {
+    /// A hash of each host type, in id order.
+    defs: Vec<u64>,
+    /// A hash of each host function, in index order.
+    host_fns: Vec<u64>,
+}
+
+impl Fingerprint {
+    /// Does this have every registration of `base`, at the same place? True
+    /// for a context that got more modules after a unit was compiled:
+    /// registration only appends.
+    pub fn extends(&self, base: &Fingerprint) -> bool {
+        self.defs.starts_with(&base.defs) && self.host_fns.starts_with(&base.host_fns)
     }
 }
 
@@ -220,6 +247,44 @@ impl Registry {
         }
     }
 
+    /// The [`Fingerprint`] of the registrations so far.
+    pub fn fingerprint(&self) -> Fingerprint {
+        /// Feeds formatted text to a hasher without building the string.
+        struct HashText<'a>(&'a mut DefaultHasher);
+        impl std::fmt::Write for HashText<'_> {
+            fn write_str(&mut self, s: &str) -> std::fmt::Result {
+                self.0.write(s.as_bytes());
+                Ok(())
+            }
+        }
+
+        let host_defs = self.defs.defs.iter().skip(FIRST_FREE_DEF as usize);
+        Fingerprint {
+            defs: host_defs
+                .map(|def| {
+                    let mut h = DefaultHasher::new();
+                    // The `Debug` form, because `DefKind` holds floats and so
+                    // has no `Hash`; it also covers any field added later.
+                    write!(HashText(&mut h), "{def:?}").expect("hashing cannot fail");
+                    h.finish()
+                })
+                .collect(),
+            host_fns: self
+                .host_fns
+                .iter()
+                .enumerate()
+                .map(|(idx, entry)| {
+                    let mut h = DefaultHasher::new();
+                    entry.sig.hash(&mut h);
+                    self.host_ref(idx as u32)
+                        .map(|r| (r.kind, r.owner, &r.decl.name))
+                        .hash(&mut h);
+                    h.finish()
+                })
+                .collect(),
+        }
+    }
+
     /// Host indices no declaration claimed — always empty once
     /// registration is finished.
     pub fn undeclared_host_fns(&self) -> Vec<u32> {
@@ -292,6 +357,60 @@ mod tests {
             .map(|i| reg.host_ref(i).unwrap().qualified_name())
             .collect();
         assert_eq!(names, ["geometry::atan2", "geometry::sqrt", "Table.width"]);
+    }
+
+    fn registry_of(modules: Vec<Module>) -> Registry {
+        let mut reg = Registry::new();
+        for m in modules {
+            m.merge_into(&mut reg);
+        }
+        reg
+    }
+
+    fn one_fn(module: &str, name: &str) -> Module {
+        let mut m = Module::new(module);
+        m.fn_(name, |x: i64| x);
+        m
+    }
+
+    #[test]
+    fn equal_registrations_have_equal_fingerprints() {
+        let build = || {
+            let mut ui = Module::new("ui");
+            ui.ty::<Table>().method("width", |_t: &Table| 1i64);
+            registry_of(vec![one_fn("a", "f"), ui]).fingerprint()
+        };
+        assert_eq!(build(), build());
+    }
+
+    #[test]
+    fn a_fingerprint_covers_names_order_signatures_and_types() {
+        let mut float_f = Module::new("a");
+        float_f.fn_("f", |x: f64| x);
+        let mut typed = Registry::new();
+        Table::script_type(&mut typed.defs);
+        let prints = [
+            Registry::new().fingerprint(),
+            typed.fingerprint(),
+            registry_of(vec![one_fn("a", "f")]).fingerprint(),
+            registry_of(vec![one_fn("a", "g")]).fingerprint(),
+            registry_of(vec![one_fn("b", "f")]).fingerprint(),
+            registry_of(vec![float_f]).fingerprint(),
+            registry_of(vec![one_fn("a", "f"), one_fn("b", "f")]).fingerprint(),
+            registry_of(vec![one_fn("b", "f"), one_fn("a", "f")]).fingerprint(),
+        ];
+        for (i, a) in prints.iter().enumerate() {
+            assert!(prints[i + 1..].iter().all(|b| a != b), "{prints:?}");
+        }
+    }
+
+    #[test]
+    fn a_fingerprint_extends_only_what_it_begins_with() {
+        let a = registry_of(vec![one_fn("a", "f")]).fingerprint();
+        let b = registry_of(vec![one_fn("b", "f")]).fingerprint();
+        let ab = registry_of(vec![one_fn("a", "f"), one_fn("b", "f")]).fingerprint();
+        assert!(ab.extends(&a) && ab.extends(&ab));
+        assert!(!ab.extends(&b) && !a.extends(&ab) && !a.extends(&b));
     }
 
     /// A method's owner is its type, and a function's is its module — the

@@ -328,22 +328,22 @@ impl DefTable {
     }
 
     pub fn as_struct(&self, id: DefId) -> Option<&StructDef> {
-        match &self.defs[id.index()] {
-            DefKind::Struct(s) => Some(s),
+        match self.defs.get(id.index()) {
+            Some(DefKind::Struct(s)) => Some(s),
             _ => None,
         }
     }
 
     pub fn as_enum(&self, id: DefId) -> Option<&EnumDef> {
-        match &self.defs[id.index()] {
-            DefKind::Enum(e) => Some(e),
+        match self.defs.get(id.index()) {
+            Some(DefKind::Enum(e)) => Some(e),
             _ => None,
         }
     }
 
     pub fn as_trait(&self, id: DefId) -> Option<&TraitDef> {
-        match &self.defs[id.index()] {
-            DefKind::Trait(t) => Some(t),
+        match self.defs.get(id.index()) {
+            Some(DefKind::Trait(t)) => Some(t),
             _ => None,
         }
     }
