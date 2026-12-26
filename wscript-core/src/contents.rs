@@ -106,8 +106,8 @@ pub trait Release: 'static {
     fn is_flat(&self) -> bool;
 }
 
-/// The longest list or map that [`Release::is_flat`] looks through. For a longer
-/// one the cost of [`release`] is small next to that of its elements.
+/// The longest list or map that [`Release::is_flat`] looks through. For a
+/// longer one the cost of [`release`] is small next to that of its elements.
 const MAX_FLAT_SCAN: usize = 8;
 
 impl Release for Vec<Value> {
@@ -206,7 +206,9 @@ impl<T: Release> Deref for Contents<T> {
 }
 
 impl<T: Release> Drop for Contents<T> {
-    #[inline]
+    // Out of line, because a copy inside the dispatch loop of the VM moves
+    // its code and makes scripts slower.
+    #[inline(never)]
     fn drop(&mut self) {
         release(self.0.get_mut());
     }
