@@ -15,15 +15,17 @@
 //! to [`GATE_TIME`]. `just fuzz-run <seconds> <seed>` runs longer. A case
 //! depends only on the seed and its number.
 //!
-//! A failure is shortened, printed and written to `target/tmp`. The input of
-//! the current case is there too, for a stack overflow, which ends the
-//! process before anything can be reported.
+//! A failure is shortened, printed and written to `target/tmp`. A stack
+//! overflow ends the process before that: run the same seed again with
+//! `WSCRIPT_FUZZ_TRACE=1`, which writes each input there before its case, so
+//! that the last one stays. This is not the default because the wait for a
+//! busy disk can take most of the time of the run.
 
 use std::collections::{BTreeMap, HashMap};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use wscript::{
@@ -448,8 +450,10 @@ fn check(session: &Session, input: &Input) -> Result<bool, Failure> {
 
 struct Run {
     session: Session,
-    /// The input of the current case, for a crash or a case without an end.
-    current: PathBuf,
+    /// The text of the current case, for one without an end.
+    current: Arc<Mutex<String>>,
+    /// Where to write that text before each case, if at all.
+    trace: Option<PathBuf>,
     /// One message for each input: silence means that a case does not end.
     alive: Sender<()>,
 }
@@ -464,7 +468,10 @@ struct Report {
 
 impl Run {
     fn try_input(&self, input: &Input) -> Result<bool, Failure> {
-        std::fs::write(&self.current, input.text()).expect("target/tmp is writable");
+        if let Some(path) = &self.trace {
+            std::fs::write(path, input.text()).expect("target/tmp is writable");
+        }
+        *self.current.lock().unwrap() = input.text().to_string();
         let result = check(&self.session, input);
         let _ = self.alive.send(());
         result
@@ -590,14 +597,16 @@ fn random_source_text_does_not_break_the_compiler() {
     };
 
     let tmp = Path::new(env!("CARGO_TARGET_TMPDIR"));
-    let current = tmp.join(format!("fuzz-{seed}-current.wscript"));
+    let last = tmp.join(format!("fuzz-{seed}-last.wscript"));
+    let current = Arc::new(Mutex::new(String::new()));
     let (alive, beats) = channel();
     let run = Run {
         session: Session::builder()
             .modules(wscript_std::all_modules(Vec::new()))
             .resolver(resolver)
             .build(),
-        current: current.clone(),
+        current: Arc::clone(&current),
+        trace: std::env::var_os("WSCRIPT_FUZZ_TRACE").map(|_| last.clone()),
         alive,
     };
 
@@ -615,13 +624,14 @@ fn random_source_text_does_not_break_the_compiler() {
         }
     };
     let _ = std::panic::take_hook();
-    assert!(
-        ended,
-        "seed {seed}: the compiler did not end in {STUCK:?} on {}",
-        current.display()
-    );
+    if !ended {
+        std::fs::write(&last, &*current.lock().unwrap()).expect("target/tmp is writable");
+        panic!(
+            "seed {seed}: the compiler did not end in {STUCK:?} on {}",
+            last.display()
+        );
+    }
     let report = worker.join().expect("the fuzz loop itself does not panic");
-    let _ = std::fs::remove_file(&current);
 
     println!(
         "seed {seed}: {} cases, {} compiled, slowest {:?}",

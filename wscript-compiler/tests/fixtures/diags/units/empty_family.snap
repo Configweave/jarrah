@@ -1,0 +1,8 @@
+E0267  1:7-1:15
+  unit family `Duration` has no base unit
+  help: exactly one unit must have the factor 1 — values are stored in it
+
+E0246  2:21-2:39
+  `Duration` is a unit family and has no fields
+  help: write a value with a unit suffix (`5?`) or convert one: `Duration::?(n)`
+
