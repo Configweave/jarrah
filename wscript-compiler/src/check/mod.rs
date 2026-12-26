@@ -1867,6 +1867,11 @@ impl<'a> Checker<'a> {
                         self.error("E0208", span, msg);
                         continue;
                     };
+                    if slots[slot].is_some() {
+                        let msg = format!("duplicate method `{name}` for `{}`", im.ty_name.name);
+                        self.error("E0205", f.name.span, msg);
+                        continue;
+                    }
                     // Signature must match the trait declaration; for
                     // operator traits `Self` (Param 0) is the impl type and
                     // Param(1)+ are impl-chosen (Index).

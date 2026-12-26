@@ -88,6 +88,22 @@ fn unit_handle_checks_the_return_type_at_lookup() {
 }
 
 #[test]
+fn duplicate_trait_impl_method_is_rejected() {
+    let src = "trait T { fn n(self) -> int }
+struct S { x: int }
+impl T for S {
+    fn n(self) -> int { 1 }
+    fn n(self) -> int { 2 }
+}
+fn main() {}";
+    let Err(Error::Compile(diags)) = Context::new().compile(src) else {
+        panic!("expected a duplicate method error");
+    };
+    let duplicate = diags.iter().find(|d| d.code == "E0205").unwrap();
+    assert_eq!(duplicate.span.lo as usize, src.rfind("n(self)").unwrap());
+}
+
+#[test]
 fn host_fns_and_consts() {
     let ctx = Context::new().module(term_module());
     let unit = ctx
