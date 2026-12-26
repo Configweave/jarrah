@@ -221,3 +221,18 @@ fn without_a_manifest_check_falls_back_to_the_stdlib() {
     );
     assert!(project.interfaces.is_empty());
 }
+
+/// An entry path with no directory part (`<repl>`, or `wscript run x.wscript`
+/// from beside the file) means the working directory, which for this test is
+/// the crate's.
+#[test]
+fn a_bare_entry_path_imports_below_the_working_directory() {
+    let session = wscript::Session::builder().build();
+    let analyze = |path: &str| session.analyze("<repl>", &format!("use \"{path}\" as x"));
+
+    let inside = analyze("./tests/fixtures/project/scripts/helper.wscript");
+    assert_eq!(inside.sources.len(), 2, "{:?}", errors(&inside));
+
+    let outside = analyze("../tests/scripts/modules/noop.wscript");
+    assert_eq!(outside.sources.len(), 1, "outside the working directory");
+}
