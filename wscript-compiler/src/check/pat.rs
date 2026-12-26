@@ -23,7 +23,7 @@ use super::{Checker, PatLowering};
 ///
 /// Far above what a hand-written match needs, and low enough that a match
 /// that reaches it still fails in a fraction of a second in a debug build.
-const MATCH_CHECK_STEPS: usize = 4_000_000;
+const MATCH_CHECK_STEPS: usize = 10_000_000;
 
 // ------------------------------------------------------------ checking
 
@@ -472,13 +472,20 @@ impl<'a> Checker<'a> {
         // One budget for all arms: a budget for each arm would let the total
         // grow with the number of arms.
         let mut arm_steps = Steps::new();
+        // An unguarded catch-all arm covers every case, whatever the other
+        // arms are, so after it there is nothing to analyse.
+        let mut covered = false;
         for arm in arms {
             let body_ty = self.in_scope(|c| {
                 c.check_pattern(&arm.pat, &scrut_ty);
                 let row = c.lower_pattern(&arm.pat);
-                if !unguarded.is_empty()
-                    && let Ok(None) = c.find_uncovered(&unguarded, &row, &rt, &mut arm_steps)
-                {
+                let unreachable = covered
+                    || (!unguarded.is_empty()
+                        && matches!(
+                            c.find_uncovered(&unguarded, &row, &rt, &mut arm_steps),
+                            Ok(None)
+                        ));
+                if unreachable {
                     c.warn(
                         "W0002",
                         arm.pat.span,
@@ -494,6 +501,7 @@ impl<'a> Checker<'a> {
                     None => false,
                 };
                 if !guarded {
+                    covered |= row.is_catch_all();
                     unguarded.push(row);
                 }
                 c.check_expr(&arm.body, expect)
@@ -514,9 +522,8 @@ impl<'a> Checker<'a> {
                 });
             }
         }
-        // Exhaustiveness (PRD §3.4: compile error on missing variants). A
-        // catch-all arm settles it without the analysis.
-        if !matches!(rt, Type::Error) && !unguarded.iter().any(|p| matches!(p, DPat::Wild)) {
+        // Exhaustiveness (PRD §3.4: compile error on missing variants).
+        if !matches!(rt, Type::Error) && !covered {
             match self.find_uncovered(&unguarded, &DPat::Wild, &rt, &mut Steps::new()) {
                 Ok(None) => {}
                 Ok(Some(w)) => {
@@ -925,6 +932,19 @@ enum DPat {
     Wild,
     Ctor(Ctor, Vec<DPat>),
     Or(Vec<DPat>),
+}
+
+impl DPat {
+    /// Does this pattern alone match every value of its type? `false` can
+    /// also mean "only the analysis can tell".
+    fn is_catch_all(&self) -> bool {
+        match self {
+            DPat::Wild => true,
+            DPat::Ctor(Ctor::Struct { .. }, args) => args.iter().all(DPat::is_catch_all),
+            DPat::Ctor(..) => false,
+            DPat::Or(alts) => alts.iter().any(DPat::is_catch_all),
+        }
+    }
 }
 
 #[derive(Debug, Clone)]

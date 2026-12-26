@@ -438,6 +438,11 @@ pub static CODES: &[RegisteredCode] = &[
          repeated text. Covered by `wscript/tests/limits.rs`, which generates \
          the largest program that fits and one above it.",
     ),
+    covered(
+        "E0281",
+        "add a trailing `_ => ...` arm without an `if` guard, or split the match \
+         into smaller ones",
+    ),
     // ------------------------------------------------------- internal
     exempt(
         "E9999",

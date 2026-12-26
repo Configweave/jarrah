@@ -273,54 +273,59 @@ fn codes_within_deadline(src: String) -> Vec<&'static str> {
         .expect("the compiler did not finish")
 }
 
+/// Two arms that cover every `P`, but neither does alone.
+const REST_IN_TWO: &str = "P { f0: true, .. } => 3,\nP { f0: false, .. } => 4,";
+
+#[test]
+fn match_check_is_quick_with_a_catch_all_arm() {
+    for last in ["_ => 3,", "other => 3,", "P { .. } => 3,", "_ => 3,\n_ => 4,"] {
+        let codes = codes_within_deadline(match_on_bool_pairs(30, last));
+        assert!(codes.is_empty(), "{last}: {codes:?}");
+    }
+}
+
 #[test]
 fn match_check_stops_at_the_step_limit() {
-    // Not exhaustive, but no analysis within the limit can tell.
-    assert_eq!(
-        codes_within_deadline(match_on_bool_pairs(30, "")),
-        ["E0281"]
-    );
-    // A guarded `_` does not count.
-    assert_eq!(
-        codes_within_deadline(match_on_bool_pairs(30, "_ if p.f0 => 3,")),
-        ["E0281"]
-    );
-    // The `_` arm that the diagnostic asks for settles it.
-    assert!(codes_within_deadline(match_on_bool_pairs(30, "_ => 3,")).is_empty());
-    assert!(codes_within_deadline(match_on_bool_pairs(30, "other => 3,")).is_empty());
+    let codes = |last: &str| codes_within_deadline(match_on_bool_pairs(30, last));
+    // Exhaustive, but the analysis cannot tell within the limit.
+    assert_eq!(codes(REST_IN_TWO), ["E0281"]);
+    // A guarded `_` does not help.
+    assert_eq!(codes(&format!("{REST_IN_TWO}\n_ if p.f0 => 5,")), ["E0281"]);
+    // The `_` arm that the diagnostic asks for does.
+    assert!(codes(&format!("{REST_IN_TWO}\n_ => 5,")).is_empty());
 }
 
 #[test]
 fn match_check_limits_the_expansion_of_or_patterns() {
-    // One arm that expands to 2^30 rows without a branch of the analysis.
+    // One arm that expands to 2^30 rows.
     let fields: String = (0..30).map(|i| format!("f{i}: int, ")).collect();
     let pats: String = (0..30).map(|i| format!("f{i}: _ | _, ")).collect();
-    let src = |last: &str| {
-        format!(
-            "struct P {{ {fields} }}\nfn f(p: P) -> int {{ match p {{\n\
-             P {{ {pats} }} => 1,\n{last}\n}} }}\nfn main() {{}}"
-        )
-    };
-    assert_eq!(codes_within_deadline(src("")), ["E0281"]);
-    assert!(codes_within_deadline(src("_ => 2,")).is_empty());
+    let src = format!(
+        "struct P {{ {fields} last: int }}\nfn f(p: P) -> int {{ match p {{\n\
+         P {{ {pats} last: 0 }} => 1,\n}} }}\nfn main() {{}}"
+    );
+    assert_eq!(codes_within_deadline(src), ["E0281"]);
 }
 
 #[test]
 fn match_check_is_exact_below_the_step_limit() {
-    // Few pairs: still a missing case with a witness.
+    // Few pairs: exhaustive without a `_` arm, or a missing case.
+    ok(&match_on_bool_pairs(8, REST_IN_TWO));
     assert_eq!(codes(&match_on_bool_pairs(8, "")), ["E0260"]);
 
-    // A large flat match reaches no limit.
-    let n = 500;
+    // A large flat match does not reach the limit.
+    let n = 1000;
     let variants: String = (0..n).map(|i| format!("V{i}(int), ")).collect();
-    let arms = |n: usize| -> String { (0..n).map(|i| format!("E::V{i}(_) => {i},\n")).collect() };
-    let src = |arms: String| {
+    let src = |arms: usize| {
+        let arms: String = (0..arms)
+            .map(|i| format!("E::V{i}(_) => {i},\n"))
+            .collect();
         format!(
             "enum E {{ {variants} }}\nfn f(e: E) -> int {{ match e {{\n{arms}}} }}\nfn main() {{}}"
         )
     };
-    ok(&src(arms(n)));
-    assert_eq!(codes(&src(arms(n - 1))), ["E0260"]);
+    ok(&src(n));
+    assert_eq!(codes(&src(n - 1)), ["E0260"]);
 }
 
 // ------------------------------------------------------------ unit families
