@@ -1251,7 +1251,7 @@ impl<'a> Checker<'a> {
                     if let Some(r) = self.check_assoc_call(e, callee, def, first, second, args) {
                         return Some(r);
                     }
-                    let tname = first.name.clone();
+                    let tname = self.out.defs.name_of(def).to_string();
                     let fname = second.name.clone();
                     self.error_help(
                         "E0230",

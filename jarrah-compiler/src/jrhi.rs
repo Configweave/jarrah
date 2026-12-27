@@ -26,6 +26,7 @@ use std::sync::Arc;
 use jarrah_core::bytecode::Const;
 use jarrah_core::defs::{
     DefId, DefKind, DefTable, EnumDef, FIRST_FREE_DEF, StructDef, VariantDef, VariantKind,
+    is_builtin_type_name,
 };
 use jarrah_core::diag::Diagnostic;
 use jarrah_core::host::{HostCallable, HostCtx, HostError};
@@ -69,6 +70,7 @@ pub fn render(reg: &Registry) -> String {
                     }
                     let _ = writeln!(out, "}}");
                 }
+                render_aliases(&mut out, reg, id, &s.name);
                 render_methods(&mut out, reg, id, &s.name);
             }
             DefKind::Enum(e) if e.host => {
@@ -95,6 +97,7 @@ pub fn render(reg: &Registry) -> String {
                     }
                 }
                 let _ = writeln!(out, "}}");
+                render_aliases(&mut out, reg, id, &e.name);
                 render_methods(&mut out, reg, id, &e.name);
             }
             _ => {}
@@ -134,6 +137,14 @@ pub fn render(reg: &Registry) -> String {
         let _ = writeln!(out, "}}");
     }
     out
+}
+
+/// The second names of a type, one `type Vm = Machine` line each. Every other
+/// declaration writes the main name.
+fn render_aliases(out: &mut String, reg: &Registry, id: DefId, ty_name: &str) {
+    for (alias, _) in reg.defs.aliases().filter(|(_, target)| *target == id) {
+        let _ = writeln!(out, "\ntype {alias} = {ty_name}");
+    }
 }
 
 /// Methods (PRD §6.2) render as an impl block of bodyless fns.
@@ -260,6 +271,13 @@ impl HostCallable for StubFn {
 pub fn load(source: &str, reg: &mut Registry) -> (Vec<Diagnostic>, JrhiIndex) {
     let parsed = crate::parse(source);
     let mut diags = parsed.diags;
+    // Second names that were there before this file: naming the same type
+    // again is not a conflict with them.
+    let live: Vec<(String, DefId)> = reg
+        .defs
+        .aliases()
+        .map(|(name, id)| (name.to_string(), id))
+        .collect();
     let mut index = JrhiIndex::default();
     let mut loader = Loader {
         reg,
@@ -272,6 +290,12 @@ pub fn load(source: &str, reg: &mut Registry) -> (Vec<Diagnostic>, JrhiIndex) {
     for item in &parsed.file.items {
         if let Some(id) = loader.declare_type(item) {
             pending.push((item, id));
+        }
+    }
+    // Second names before the fields and signatures that may use them.
+    for item in &parsed.file.items {
+        if let Item::TypeAlias(t) = item {
+            loader.load_alias(t, &live);
         }
     }
     for (item, id) in pending {
@@ -328,6 +352,14 @@ impl<'a> Loader<'a> {
         if self.reg.defs.id_of(&name.name).is_some() {
             return None;
         }
+        if let Some(id) = self.reg.defs.by_name(&name.name) {
+            let main = self.reg.defs.name_of(id).to_string();
+            self.unregistrable(
+                name.span,
+                format!("`{}` is already a second name for `{main}`", name.name),
+            );
+            return None;
+        }
         let def = match item {
             Item::Struct(s) => DefKind::Struct(StructDef {
                 name: s.name.name.clone(),
@@ -345,6 +377,43 @@ impl<'a> Loader<'a> {
             _ => unreachable!(),
         };
         Some(self.reg.defs.push(def))
+    }
+
+    /// `type Vm = Machine`. The target is a main name, so the order of the
+    /// declarations in the file has no effect.
+    fn load_alias(&mut self, t: &TypeAliasDecl, live: &[(String, DefId)]) {
+        let TypeExprKind::Name(target) = &t.target.kind else {
+            // A target that did not parse has its diagnostic already.
+            if !matches!(t.target.kind, TypeExprKind::Error) {
+                self.unregistrable(
+                    t.target.span,
+                    "only a host struct or enum can have a second name",
+                );
+            }
+            return;
+        };
+        let found = self.reg.defs.id_of(&target.name);
+        let Some(id) = found.filter(|id| id.0 >= FIRST_FREE_DEF) else {
+            let msg = if found.is_some() || is_builtin_type_name(&target.name) {
+                "only a host struct or enum can have a second name".to_string()
+            } else {
+                format!("unknown type `{}`", target.name)
+            };
+            self.error(
+                target.span,
+                msg,
+                "`type` gives a second name to a struct or enum of the host; write \
+                 its main name on the right side",
+            );
+            return;
+        };
+        if !live.contains(&(t.name.name.clone(), id))
+            && let Err(msg) = self.reg.alias_type(&t.name.name, id)
+        {
+            self.unregistrable(t.name.span, msg);
+            return;
+        }
+        self.index.types.insert(t.name.name.clone(), t.name.span);
     }
 
     fn load_type(&mut self, item: &Item, id: DefId) {
@@ -482,11 +551,12 @@ impl<'a> Loader<'a> {
             );
             return;
         };
+        let ty_name = self.reg.defs.name_of(def_id).to_string();
         let already = !self.reg.methods_of(def_id).is_empty();
         for f in &im.fns {
             self.index
                 .methods
-                .insert((im.ty_name.name.clone(), f.name.name.clone()), f.name.span);
+                .insert((ty_name.clone(), f.name.name.clone()), f.name.span);
             if already {
                 continue; // live registration wins
             }
@@ -509,7 +579,7 @@ impl<'a> Loader<'a> {
             let idx = self.reg.push_host_fn(HostFnEntry {
                 sig: sig.clone(),
                 imp: Arc::new(StubFn {
-                    name: format!("{}::{}", im.ty_name.name, f.name.name),
+                    name: format!("{ty_name}::{}", f.name.name),
                 }),
             });
             self.reg.push_method(
@@ -706,7 +776,7 @@ fn eval_num(e: &Expr) -> Option<Num> {
 
 impl TypeScope for Loader<'_> {
     fn type_named(&self, name: &str) -> Option<DefId> {
-        self.reg.defs.id_of(name)
+        self.reg.defs.by_name(name)
     }
 
     fn defs(&self) -> &DefTable {
@@ -754,5 +824,6 @@ fn item_span(item: &Item) -> Span {
         Item::Mod(m) => m.span,
         Item::Const(c) => c.span,
         Item::Units(u) => u.span,
+        Item::TypeAlias(t) => t.span,
     }
 }

@@ -280,6 +280,7 @@ impl<'a> Visit<'a> for Index {
             Const(c) => {
                 self.type_expr(&c.ty);
             }
+            TypeAlias(t) => self.type_expr(&t.target),
             Use(u) => self.use_decl(u),
             // Interface-only, and never part of an analysis. Descending
             // would record its functions against this item's position,
@@ -641,13 +642,9 @@ impl<'a> Editor<'a> {
                 ));
             }
         }
-        for def in &defs.defs {
-            if let DefKind::Enum(e) = def
-                && &e.name == name
-            {
-                for v in &e.variants {
-                    out.push(Completion::new(&v.name, CompletionKind::EnumMember, None));
-                }
+        if let Some(e) = defs.by_name(name).and_then(|id| defs.as_enum(id)) {
+            for v in &e.variants {
+                out.push(Completion::new(&v.name, CompletionKind::EnumMember, None));
             }
         }
         out
@@ -694,6 +691,17 @@ impl<'a> Editor<'a> {
                 ),
             };
             out.push(Completion::new(name, kind, detail));
+        }
+        for (name, id) in defs.aliases() {
+            let kind = match defs.as_enum(id) {
+                Some(_) => CompletionKind::Enum,
+                None => CompletionKind::Struct,
+            };
+            out.push(Completion::new(
+                name,
+                kind,
+                Some(format!("= {}", defs.name_of(id))),
+            ));
         }
         out
     }
