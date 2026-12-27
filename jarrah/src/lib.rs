@@ -267,9 +267,7 @@ impl jarrah_compiler::SourceResolver for FsResolver {
             }
             jarrah_compiler::ImportSpec::Name(n) => std::iter::once(from_dir)
                 .chain(self.roots.iter().map(PathBuf::as_path))
-                .flat_map(|d| {
-                    [SCRIPT_EXT, OLD_SCRIPT_EXT].map(|ext| d.join(format!("{n}.{ext}")))
-                })
+                .flat_map(|d| [SCRIPT_EXT, OLD_SCRIPT_EXT].map(|ext| d.join(format!("{n}.{ext}"))))
                 .collect(),
         };
         if let Some(cand) = candidates.iter().find(|c| c.is_file())

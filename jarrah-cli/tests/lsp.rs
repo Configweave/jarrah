@@ -508,7 +508,11 @@ fn lsp_warns_about_old_file_names() {
             serde_jsonish(&text)
         ),
     );
-    expect_warnings(&mut lsp, "main.wscript", &["main.jrh", "scripts/helper.jrh"]);
+    expect_warnings(
+        &mut lsp,
+        "main.wscript",
+        &["main.jrh", "scripts/helper.jrh"],
+    );
 
     lsp.request("shutdown", "null");
     lsp.notify("exit", "null");

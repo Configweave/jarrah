@@ -142,7 +142,11 @@ fn check_takes_both_names() {
     let new = jarrah(&project("check-new", &NEW), &["check", "checked.jrh"], "");
     assert_eq!((new.code, &*new.out, &*new.err), (0, "", ""));
 
-    let old = jarrah(&project("check-old", &OLD), &["check", "checked.wscript"], "");
+    let old = jarrah(
+        &project("check-old", &OLD),
+        &["check", "checked.wscript"],
+        "",
+    );
     assert_eq!((old.code, &*old.out), (0, ""), "{}", old.err);
     let mut files = vec![
         MANIFEST,
@@ -165,7 +169,11 @@ fn the_repl_takes_both_names() {
         );
         let output = jarrah(&project(dir, names), &["repl"], &lines);
         assert_eq!(output.code, 0);
-        assert!(output.out.lines().any(|l| l.ends_with("700")), "{}", output.out);
+        assert!(
+            output.out.lines().any(|l| l.ends_with("700")),
+            "{}",
+            output.out
+        );
         output.err
     };
     // The line `nope` is an error in both, and it shows no warning again.
@@ -186,17 +194,18 @@ fn the_new_name_wins_when_both_files_are_there() {
     write(&base, "main.jrh", "use x\nfn main() -> int { x::n() }");
     let output = jarrah(&base, &["run", "main.jrh"], "");
     assert_eq!(output.code, 1, "{}", output.err);
-    assert_warnings(
-        &output.err,
-        &[MANIFEST, ("new/x.wscript", "new/x.jrh")],
-    );
+    assert_warnings(&output.err, &[MANIFEST, ("new/x.wscript", "new/x.jrh")]);
 }
 
 /// Our other projects use `.ws` and give the path themselves.
 #[test]
 fn an_explicit_path_with_ws_works() {
     let base = empty_dir("ws");
-    write(&base, "main.ws", "use \"./x.ws\"\nfn main() -> int { x::n() }");
+    write(
+        &base,
+        "main.ws",
+        "use \"./x.ws\"\nfn main() -> int { x::n() }",
+    );
     write(&base, "x.ws", "fn n() -> int { 3 }");
     for (command, code) in [("run", 3), ("check", 0)] {
         let output = jarrah(&base, &[command, "main.ws"], "");

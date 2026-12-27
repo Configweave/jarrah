@@ -216,10 +216,7 @@ pub static CODES: &[RegisteredCode] = &[
         "E0200",
         "modules must be registered by the host before scripts can `use` them",
     ),
-    covered(
-        "E0201",
-        "check the module's .jrhi interface for its items",
-    ),
+    covered("E0201", "check the module's .jrhi interface for its items"),
     covered(
         "E0202",
         "type names are unique across script, host and builtin types",

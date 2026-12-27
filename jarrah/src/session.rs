@@ -279,9 +279,7 @@ mod tests {
     #[test]
     fn exit_code_is_masked_to_a_byte() {
         let s = Session::builder().build();
-        let c = s
-            .compile("main.jrh", "fn main() -> int { 300 }")
-            .unwrap();
+        let c = s.compile("main.jrh", "fn main() -> int { 300 }").unwrap();
         assert!(matches!(
             s.run(&c, VmConfig::default()),
             RunOutcome::Exited(44)
@@ -301,9 +299,7 @@ mod tests {
     #[test]
     fn no_main_is_reported_rather_than_faulting() {
         let s = Session::builder().build();
-        let c = s
-            .compile("lib.jrh", "fn helper() -> int { 1 }")
-            .unwrap();
+        let c = s.compile("lib.jrh", "fn helper() -> int { 1 }").unwrap();
         assert!(matches!(s.run(&c, VmConfig::default()), RunOutcome::NoMain));
     }
 

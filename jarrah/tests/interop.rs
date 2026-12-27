@@ -864,8 +864,7 @@ fn multi_file_cycles_and_diamond_work() {
 
 #[test]
 fn multi_file_errors_point_at_the_right_file() {
-    let resolver =
-        MemResolver([("helpers.jrh", "fn broken() -> int { \"not an int\" }")].into());
+    let resolver = MemResolver([("helpers.jrh", "fn broken() -> int { \"not an int\" }")].into());
     let ctx = Context::new();
     let failure = ctx
         .compile_entry(
@@ -923,11 +922,7 @@ fn missing_path_import_is_reported() {
     let resolver = MemResolver(Default::default());
     let ctx = Context::new();
     let failure = ctx
-        .compile_entry(
-            "main.jrh",
-            "use \"./nope.jrh\"\nfn main() {}",
-            &resolver,
-        )
+        .compile_entry("main.jrh", "use \"./nope.jrh\"\nfn main() {}", &resolver)
         .err()
         .expect("must fail");
     assert!(

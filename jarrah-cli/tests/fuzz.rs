@@ -31,7 +31,7 @@ use std::time::{Duration, Instant};
 use jarrah::{
     Diagnostic, ImportSpec, Registry, ResolvedSource, Session, Severity, SourceMap, SourceResolver,
 };
-use jarrah_compiler::{lexer, jrhi};
+use jarrah_compiler::{jrhi, lexer};
 use jarrah_core::verify::verify_report;
 
 const GATE_SEED: u64 = 1;

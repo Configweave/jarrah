@@ -128,11 +128,7 @@ fn a_near_old_file_wins_over_a_new_one_in_a_source_root() {
     let main = "use x\nfn main() -> int { x::n() }";
     let base = tree(
         "near",
-        &[
-            ("main.jrh", main),
-            ("x.wscript", TWO),
-            ("roots/x.jrh", ONE),
-        ],
+        &[("main.jrh", main), ("x.wscript", TWO), ("roots/x.jrh", ONE)],
     );
     assert_eq!(run(&base, "main.jrh"), (2, vec![old("x")]));
 }
