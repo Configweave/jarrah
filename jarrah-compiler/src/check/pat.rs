@@ -313,7 +313,7 @@ impl<'a> Checker<'a> {
                 s.fields.clone()
             }
             _ => {
-                let n = ty_ident.name.clone();
+                let n = self.out.defs.name_of(def).to_string();
                 self.error("E0263", pat.span, format!("`{n}` is not a struct"));
                 return;
             }
@@ -324,7 +324,8 @@ impl<'a> Checker<'a> {
             pat.span,
             "the pattern's type must match the scrutinee type",
         );
-        let order = self.check_pattern_fields(pat, &decl, fields, has_rest, &ty_ident.name);
+        let name = self.out.defs.name_of(def).to_string();
+        let order = self.check_pattern_fields(pat, &decl, fields, has_rest, &name);
         self.out
             .set_pat_lowering(pat.id, PatLowering::Struct { def, order });
     }

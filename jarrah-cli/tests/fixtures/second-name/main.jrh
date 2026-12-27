@@ -1,0 +1,10 @@
+use lab
+
+fn grow(vm: Vm) -> Machine {
+    Vm { name: vm.name, cpus: vm.cpus * 2 }
+}
+
+fn main() -> int {
+    let vm: Vm = lab::start(grow(Machine { name: "web", cpus: 2 }))
+    vm.cpus
+}

@@ -1,0 +1,13 @@
+type Early = Machine
+type Lost = Nowhere
+type Chain = Early
+type Num = int
+type Ids = List[int]
+type string = Machine
+type Disk = Machine
+type Early = Disk
+struct Machine {}
+struct Disk {}
+mod lab {
+    type Inner = Machine
+}

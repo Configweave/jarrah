@@ -633,14 +633,8 @@ pub fn register_host_enum(
 }
 
 fn assert_name_free(defs: &DefTable, name: &str) {
-    let taken = defs.defs.iter().any(|d| match d {
-        crate::defs::DefKind::Struct(s) => s.name == name,
-        crate::defs::DefKind::Enum(e) => e.name == name,
-        crate::defs::DefKind::Trait(t) => t.name == name,
-        crate::defs::DefKind::Unit(u) => u.name == name,
-    });
     assert!(
-        !taken,
+        defs.by_name(name).is_none(),
         "cannot register host type `{name}`: the name is already taken in this context"
     );
 }

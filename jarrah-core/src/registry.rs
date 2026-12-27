@@ -247,6 +247,18 @@ impl Registry {
         }
     }
 
+    /// Give a registered host type a second name, for example after a rename:
+    /// scripts may write either name, and both are the same type. Diagnostics
+    /// and `str()` show the main name.
+    ///
+    /// An error when `def` is not a host type or the name is taken, by a
+    /// builtin type, a registered type or another second name. A type that is
+    /// registered later under this name is refused as well. A second name
+    /// changes no type or function index and not the [`Fingerprint`].
+    pub fn alias_type(&mut self, name: impl AsRef<str>, def: DefId) -> Result<(), String> {
+        self.defs.alias_type(name.as_ref(), def)
+    }
+
     /// The [`Fingerprint`] of the registrations so far.
     pub fn fingerprint(&self) -> Fingerprint {
         /// Feeds formatted text to a hasher without building the string.

@@ -1,0 +1,2 @@
+# A host that renamed `Vm` to `Machine` and keeps both names.
+interfaces = ["api.jrhi"]

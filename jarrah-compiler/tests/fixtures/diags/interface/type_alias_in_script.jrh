@@ -1,0 +1,5 @@
+type Id = int
+fn main() {
+    let type = 1
+    println(type)
+}

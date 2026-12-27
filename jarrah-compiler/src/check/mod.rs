@@ -818,7 +818,7 @@ impl<'a> Checker<'a> {
         self.collect_exports();
     }
 
-    /// `mod` blocks, `const` items, bodyless fns and `#[opaque]` are the
+    /// `mod` blocks, `const` items, `type` items, bodyless fns and `#[opaque]` are the
     /// `.jrhi` interface grammar (PRD §9.1) — reject them in scripts.
     fn reject_interface_items(&mut self) {
         for item in &self.file().items {
@@ -846,6 +846,20 @@ impl<'a> Checker<'a> {
                             "`const` items are only valid in `.jrhi` interface files",
                         )
                         .with_help("use a `let` binding inside a function instead"),
+                    );
+                }
+                Item::TypeAlias(t) => {
+                    let span = t.name.span;
+                    self.out.diags.push(
+                        Diagnostic::error(
+                            "E0270",
+                            span,
+                            "`type` declarations are only valid in `.jrhi` interface files",
+                        )
+                        .with_help(
+                            "a script cannot give a type a second name; the host does it \
+                             for its own types with `Context::alias_type`",
+                        ),
                     );
                 }
                 Item::Fn(f) if !f.has_body => {
@@ -929,6 +943,9 @@ impl<'a> Checker<'a> {
             }
             let name = self.reg.defs.name_of(DefId(i as u32)).to_string();
             self.type_names.insert(name, DefId(i as u32));
+        }
+        for (name, id) in self.reg.defs.aliases() {
+            self.type_names.insert(name.to_string(), id);
         }
     }
 
@@ -1098,22 +1115,7 @@ impl<'a> Checker<'a> {
                 ),
                 _ => continue,
             };
-            if self.type_names.contains_key(&name.name)
-                || matches!(
-                    name.name.as_str(),
-                    "int"
-                        | "float"
-                        | "bool"
-                        | "char"
-                        | "unit"
-                        | "string"
-                        | "List"
-                        | "Map"
-                        | "Option"
-                        | "Result"
-                        | "weak"
-                )
-            {
+            if self.type_names.contains_key(&name.name) || defs::is_builtin_type_name(&name.name) {
                 let span = name.span;
                 let n = name.name.clone();
                 self.error_help(
@@ -1715,7 +1717,7 @@ impl<'a> Checker<'a> {
                 let span = im.ty_name.span;
                 let msg = format!(
                     "cannot write an impl block for host-registered type `{}`",
-                    im.ty_name.name
+                    self.out.defs.name_of(ty_id)
                 );
                 self.error_help(
                     "E0206",
@@ -1842,7 +1844,7 @@ impl<'a> Checker<'a> {
                 };
                 let Some(td) = self.out.defs.as_trait(trait_id).cloned() else {
                     let span = trait_ident.span;
-                    let msg = format!("`{}` is not a trait", trait_ident.name);
+                    let msg = format!("`{}` is not a trait", self.out.defs.name_of(trait_id));
                     self.error("E0206", span, msg);
                     return;
                 };

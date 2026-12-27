@@ -1,0 +1,10 @@
+struct Machine {
+    name: string,
+    cpus: int,
+}
+
+type Vm = Machine
+
+mod lab {
+    fn start(a0: Machine) -> Machine
+}
