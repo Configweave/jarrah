@@ -1,6 +1,6 @@
 [package]
 name = "jarrah"
-description = "jarrah: an embeddable, statically typed scripting language for Rust"
+description = "Jarrah: an embeddable, statically typed scripting language for Rust"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

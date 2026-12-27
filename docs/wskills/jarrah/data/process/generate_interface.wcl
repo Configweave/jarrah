@@ -1,0 +1,26 @@
+procedure generate_interface {
+  title   = "Generate .jrhi and wire up jarrah.toml"
+  purpose = "Give the LSP and `jarrah check` knowledge of your host API."
+  preconditions = ["A built Context with your registrations."]
+  related = [interface_files, type_system]
+  audience = :both
+
+  step write_interface { n = 1
+    title = "Write the interface from the Context"
+    body screen { code "rust" { source = "ctx.write_interface(\"api.jrhi\")?;" } }
+    body steps  { p "This dumps every registered signature into a diff-friendly subset of Jarrah syntax (declarations only). Regenerate it in CI to keep it honest." }
+  }
+  step list_toml { n = 2
+    title = "List it in jarrah.toml"
+    body screen { code "toml" { source = <<'SRC'
+# jarrah.toml next to your scripts
+interfaces = ["api.jrhi"]
+SRC
+    } }
+    body steps  { p "`jarrah check` and `jarrah lsp` read the manifest and typecheck scripts against the declared API — completions, hover and goto included." }
+  }
+
+  write_interface -> list_toml
+
+  verification = "Opening a script in an LSP-enabled editor gives completions and hover for your host functions; `jarrah check` flags misuse of them."
+}

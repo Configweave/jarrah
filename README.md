@@ -1,8 +1,11 @@
-# wscript
+# Jarrah
 
 An embeddable, statically typed, Rust-flavored scripting language —
 occupying the niche for Rust applications that Lua occupies for C
 programs. Compiles to bytecode, runs on a register-based VM.
+
+Jarrah is a hard, red Australian timber, and the language was called wscript
+before: see [Moving from wscript](.claude/skills/jarrah/references/fact_moving_from_wscript.md).
 
 ```rust
 use math
@@ -22,7 +25,7 @@ fn main() -> int {
     let p = Player { name: "wil", hp: 100 }
     let alias = p                  // reference semantics: same object
     alias.take_damage(30)
-    fs::write("game.log", fmt("hp: {}", p.hp))?   // p.hp == 70
+    fs::write("game.log", fmt("hp: {}", p.hp)).unwrap()   // p.hp == 70
     0
 }
 ```
@@ -57,32 +60,33 @@ What sets it apart from Lua/Rhai/Rune:
 
 | crate | contents |
 |---|---|
-| `wscript` | umbrella: embedding API (`Context`, `Vm`, `ScriptFn`, `Shared`), re-exports |
-| `wscript-core` | shared types: spans, diagnostics, type repr, bytecode, values, registry |
-| `wscript-compiler` | lexer, error-recovering parser, type checker, bytecode emitter |
-| `wscript-vm` | register-based VM (one per thread; `Context`/units shared across threads) |
-| `wscript-std` | stdlib: math, fs, process, json/toml/xml over one `Value` type — capability-style, feature-gated |
-| `wscript-macros` | `#[derive(Script)]` |
-| `wscript-cli` | the `wscript` binary: `run`, `check`, `repl`, `lsp` |
+| `jarrah` | umbrella: embedding API (`Context`, `Vm`, `ScriptFn`, `Shared`), re-exports |
+| `jarrah-core` | shared types: spans, diagnostics, type repr, bytecode, values, registry |
+| `jarrah-compiler` | lexer, error-recovering parser, type checker, bytecode emitter |
+| `jarrah-vm` | register-based VM (one per thread; `Context`/units shared across threads) |
+| `jarrah-std` | stdlib: math, fs, process, json/toml/xml over one `Value` type — capability-style, feature-gated |
+| `jarrah-macros` | `#[derive(Script)]` |
+| `jarrah-cli` | the `jarrah` binary: `run`, `check`, `repl`, `lsp` |
 
 ## CLI
 
 ```sh
-jarrah run script.wscript [args...]   # compile + execute (full stdlib)
-jarrah check script.wscript           # compile only; honors wscript.toml/.wscripti
-jarrah repl                        # persistent-binding REPL
-jarrah lsp                         # language server (diagnostics, hover,
+jarrah run script.jrh [args...]  # compile + execute (full stdlib)
+jarrah check script.jrh          # compile only; honors jarrah.toml/.jrhi
+jarrah repl                      # persistent-binding REPL
+jarrah lsp                       # language server (diagnostics, hover,
                                  # goto-definition, completions)
 ```
 
 ## Documentation
 
 The docs are a wdoc/WCL site: `docs/main.wcl` is the landing page and
-`docs/wskills/wscript/` the full reference (language tour, stdlib,
+`docs/wskills/jarrah/` the full reference (language tour, stdlib,
 embedding guide, benchmarks), projected into a book, a Claude Code skill
-(`.claude/skills/wscript`), an overview deck and a training course.
+(`.claude/skills/jarrah`), an overview deck and a training course.
 
-- `just docs-serve` — live-preview the site (needs [`wcl`](https://wcl.dev) on PATH)
+- `just docs-serve` — live-preview the site (needs [`wcl`](https://wcl.dev)
+  v0.33.2-alpha on PATH: the comment in the `justfile` says why)
 - `just docs-build` — render it into `docs/_site/`
 - [PRD](docs/PRD.md) — the design source of truth
 
@@ -101,7 +105,7 @@ seed. `just fuzz-run 600 7` does it for 600 seconds with seed 7.
 ### Releases
 
 Releases are cut by CI from `main`; nothing is tagged by hand. An empty commit
-carrying a trailer publishes a tag and the `wscript` binaries for
+carrying a trailer publishes a tag and the `jarrah` binaries for
 `x86_64-unknown-linux-gnu` and `x86_64-pc-windows-msvc`:
 
 ```sh
@@ -116,6 +120,6 @@ reproduce a release build locally.
 
 ## License
 
-wscript is licensed under the MIT License. See [LICENSE](LICENSE) for the full
+Jarrah is licensed under the MIT License. See [LICENSE](LICENSE) for the full
 text. The license is set as `license = "MIT"` in `[workspace.package]` in
 `Cargo.toml`.

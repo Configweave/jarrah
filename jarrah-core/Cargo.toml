@@ -1,6 +1,6 @@
 [package]
 name = "jarrah-core"
-description = "Shared core types for the jarrah scripting language: spans, diagnostics, types, bytecode, values"
+description = "Shared core types for the Jarrah scripting language: spans, diagnostics, types, bytecode, values"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

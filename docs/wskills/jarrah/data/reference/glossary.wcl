@@ -1,0 +1,169 @@
+// Glossary — Jarrah terms.
+
+term jarrah {
+  term       = "Jarrah"
+  definition = "An embeddable, statically typed, Rust-flavored scripting language that compiles to bytecode and runs on a register-based VM."
+  aliases    = ["the Jarrah language"]
+  audience   = :both
+}
+
+term bytecode_vm {
+  term       = "register-based VM"
+  definition = "Jarrah's runtime: a register machine (Lua 5.x-style) that executes the bytecode emitted by the compiler. One VM runs per thread; the Context and compiled units are shared across threads."
+  aliases    = ["VM", "virtual machine"]
+  audience   = :both
+}
+
+term reference_counting {
+  term       = "reference counting"
+  definition = "Jarrah's memory model: every reference-typed value is `Rc`-managed. There is no cycle collector, so reference cycles leak until the VM is dropped; break them with `weak[T]`."
+  aliases    = ["Rc", "refcounting"]
+  audience   = :both
+}
+
+term reference_semantics {
+  term       = "reference semantics"
+  definition = "The rule that assigning, passing, or returning a reference type copies the reference, not the data — so mutation is visible through every alias. The Lua/Python mental model."
+  aliases    = ["aliasing"]
+  audience   = :both
+}
+
+term fault {
+  term       = "fault"
+  definition = "A trappable VM-level error (out-of-bounds, divide-by-zero, `unwrap()` on `None`, host aliasing violation) delivered to the host with a message, span and stack trace. Script code never catches it; it never panics the host."
+  aliases    = ["trappable error", "runtime fault"]
+  audience   = :both
+}
+
+term data_type {
+  term       = "data type (interop)"
+  definition = "A `#[derive(Script)]` Rust type whose fields are visible to scripts; it crosses the host boundary by value. The script constructs and matches it; mutations to its copy do not write back."
+  aliases    = []
+  audience   = :both
+}
+
+term opaque_type {
+  term       = "opaque type (interop)"
+  definition = "A `#[derive(Script)] #[script(opaque)]` Rust type with no script-visible fields, only methods; it crosses by handle. `&mut` methods mutate the live Rust value; scripts cannot construct it."
+  aliases    = ["handle type"]
+  audience   = :both
+}
+
+term context {
+  term       = "Context"
+  definition = "The host registrations plus the compiler. `Send + Sync` and cheaply cloneable: compile once, share across threads."
+  aliases    = []
+  audience   = :both
+}
+
+term session {
+  term       = "Session"
+  definition = "A `Context` plus the resolver its `use` imports go through, wired once and kept together. The path for embedding a *project*: `session.compile(path, source)` follows script-to-script imports against the configured source roots, where `ctx.compile(source)` compiles a single source. Cheap to clone."
+  aliases    = []
+  audience   = :both
+}
+
+term module {
+  term       = "Module"
+  definition = "A named bag of host functions, constants and types. Scripts opt in with `use name`. Registering a module is what grants its capability (nothing is ambient)."
+  aliases    = []
+  audience   = :both
+}
+
+term compiled_unit {
+  term       = "CompiledUnit"
+  definition = "The output of `ctx.compile(source)` — the typed, compiled script. `Send + Sync`, so it can be shared across threads and run on one Vm per thread. Runs only on a Vm whose Context has the registrations of the one that compiled it, in the same order."
+  aliases    = ["unit"]
+  audience   = :both
+}
+
+term scriptfn {
+  term       = "ScriptFn"
+  definition = "A typed handle to a script function (`ScriptFn<(Args…), Return>`), obtained via `unit.fn_handle(name)`. Its signature is verified once at lookup, making repeated calls cheap."
+  aliases    = []
+  audience   = :both
+}
+
+term shared {
+  term       = "Shared<T>"
+  definition = "A host-side handle to a live script value; both sides observe mutation. Aliasing violations surface as `Err`, never panics."
+  aliases    = []
+  audience   = :both
+}
+
+term interface_file {
+  term       = "interface file (.jrhi)"
+  definition = "A machine-generated, diff-friendly declaration of a host API in a strict subset of Jarrah syntax (think `.d.ts`). Written by `ctx.write_interface(...)` and read by `jarrah check`/`jarrah lsp` via `jarrah.toml`."
+  aliases    = [".jrhi"]
+  audience   = :both
+}
+
+term capability {
+  term       = "capability"
+  definition = "The embedding model in which a script can only touch what the host registers. Don't register `fs`, and scripts cannot reach the filesystem. Mirrored by Cargo feature gates in jarrah-std."
+  aliases    = ["capability-style"]
+  audience   = :both
+}
+
+term prelude {
+  term       = "prelude"
+  definition = "The functions available in every script with no import: `print println str fmt same weak int float`."
+  aliases    = []
+  audience   = :both
+}
+
+term exhaustiveness {
+  term       = "exhaustiveness checking"
+  definition = "Compile-time verification that a `match` covers every case; a missing variant is an error reported with a witness. Guarded arms never count toward exhaustiveness."
+  aliases    = []
+  audience   = :both
+}
+
+term weak_reference {
+  term       = "weak reference (weak[T])"
+  definition = "A non-owning reference produced by `weak(x)`. `.upgrade()` returns `Option[T]` — `None` once the strong references are gone. Used to break cycles, which otherwise leak."
+  aliases    = ["weak"]
+  audience   = :both
+}
+
+term string_interpolation {
+  term       = "string interpolation"
+  definition = "`{expr}` holes in any string literal, rendered like `str()`. Holes take one full expression (no format specs — use `fmt` for those); escape literal braces as `{{` / `}}`; `{}` and `{:spec}` stay literal for fmt-template compatibility."
+  aliases    = ["interpolation"]
+  audience   = :both
+}
+
+term generic_function {
+  term       = "generic function"
+  definition = "A top-level `fn f[T, U: Ord](...)` with type parameters bounded by the built-ins `Eq`/`Ord`/`Clone`. Instantiation is inferred at call sites; compilation is type-erased (one compiled body), so hosts cannot call generic fns directly. Generic structs/enums/traits do not exist."
+  aliases    = ["type parameter", "type erasure"]
+  audience   = :both
+}
+
+term script_import {
+  term       = "script import (multi-file)"
+  definition = "`use helpers` / `use \"./sub/x.jrh\" as x` imports another script file as a module named by its stem or alias. Host modules win name clashes; cycles are allowed; the whole graph compiles into one CompiledUnit; only the entry file's fns are host-callable."
+  aliases    = ["multi-file script"]
+  audience   = :both
+}
+
+term script_closure {
+  term       = "ScriptClosure"
+  definition = "The host-side type for receiving a script closure in a registered function: `ScriptClosure<Args, Ret>` plus a leading `&mut dyn HostCtx` parameter. Scripts see an ordinary `fn(...)` parameter, checked at compile time; callback faults and fuel compose with the calling script."
+  aliases    = ["script callback"]
+  audience   = :both
+}
+
+term fuel {
+  term       = "fuel (execution budget)"
+  definition = "An optional per-Vm execution budget: `vm.set_fuel(Some(n))` charges 1 fuel per dispatched instruction and 1 per copied byte or element (or list element that a search looks at), and faults trappably with \"fuel exhausted\" when dry. Deterministic (counts work, not time); `set_fuel(None)` runs unmetered."
+  aliases    = ["execution budget"]
+  audience   = :both
+}
+
+term memory_limit {
+  term       = "memory limit"
+  definition = "An optional number of bytes that live script values may take on one Vm, set with `VmConfig::memory_limit`. A script that passes it faults trappably with \"memory limit exceeded\". Off by default. The Faults concept says what counts."
+  aliases    = ["heap limit"]
+  audience   = :both
+}
