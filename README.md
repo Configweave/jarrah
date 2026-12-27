@@ -68,10 +68,10 @@ What sets it apart from Lua/Rhai/Rune:
 ## CLI
 
 ```sh
-wscript run script.wscript [args...]   # compile + execute (full stdlib)
-wscript check script.wscript           # compile only; honors wscript.toml/.wscripti
-wscript repl                        # persistent-binding REPL
-wscript lsp                         # language server (diagnostics, hover,
+jarrah run script.wscript [args...]   # compile + execute (full stdlib)
+jarrah check script.wscript           # compile only; honors wscript.toml/.wscripti
+jarrah repl                        # persistent-binding REPL
+jarrah lsp                         # language server (diagnostics, hover,
                                  # goto-definition, completions)
 ```
 
@@ -89,8 +89,8 @@ embedding guide, benchmarks), projected into a book, a Claude Code skill
 ## Building
 
 Standard Rust toolchain: `cargo build`, `cargo test`, `cargo clippy`.
-Examples live in `examples/` (run with `wscript run`) and
-`wscript/examples/host_app.rs` (`cargo run -p wscript --example host_app`).
+Examples live in `examples/` (run with `jarrah run`) and
+`jarrah/examples/host_app.rs` (`cargo run -p jarrah --example host_app`).
 
 `just ci::check` is the merge bar — format check, lint, tests, examples — and is
 what CI runs, one job per part. `just --list ci` shows the parts individually.

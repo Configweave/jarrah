@@ -49,7 +49,7 @@ block *around* the list: recovery that runs past a block's closing `}` silently
 drops every declaration after it.
 
 **Analysis** — the product of running the pipeline up to and including `check`,
-without `emit`. What the LSP and `wscript check` consume.
+without `emit`. What the LSP and `jarrah check` consume.
 
 **Index** — the checker's product for the editor: which node sits at a source
 offset, and what could be written there. Partial where the lowerings are total —
@@ -145,7 +145,7 @@ argument that actually went wrong. The gates live in
 the host-registration **Registry**, an unrelated type the same tests also use.
 
 **Interface file** (`.wscripti`) — a declaration-only file describing host
-modules, functions, consts and opaque types, so `wscript check` and the LSP can
+modules, functions, consts and opaque types, so `jarrah check` and the LSP can
 typecheck against a host they cannot link. Generated from a `Registry`, consumed
 by the checker. _Avoid_: "header", "stub".
 

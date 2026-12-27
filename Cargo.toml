@@ -1,13 +1,13 @@
 [workspace]
 resolver = "3"
 members = [
-    "wscript",
-    "wscript-core",
-    "wscript-compiler",
-    "wscript-vm",
-    "wscript-std",
-    "wscript-macros",
-    "wscript-cli",
+    "jarrah",
+    "jarrah-core",
+    "jarrah-compiler",
+    "jarrah-vm",
+    "jarrah-std",
+    "jarrah-macros",
+    "jarrah-cli",
     "benchmarks",
 ]
 
@@ -19,12 +19,12 @@ repository = "https://github.com/Configweave/wscript"
 readme = "README.md"
 
 [workspace.dependencies]
-wscript-core = { path = "wscript-core", version = "0.2.0" }
-wscript-compiler = { path = "wscript-compiler", version = "0.2.0" }
-wscript-vm = { path = "wscript-vm", version = "0.2.0" }
-wscript-std = { path = "wscript-std", version = "0.2.0" }
-wscript-macros = { path = "wscript-macros", version = "0.2.0" }
-wscript = { path = "wscript", version = "0.2.0" }
+jarrah-core = { path = "jarrah-core", version = "0.2.0" }
+jarrah-compiler = { path = "jarrah-compiler", version = "0.2.0" }
+jarrah-vm = { path = "jarrah-vm", version = "0.2.0" }
+jarrah-std = { path = "jarrah-std", version = "0.2.0" }
+jarrah-macros = { path = "jarrah-macros", version = "0.2.0" }
+jarrah = { path = "jarrah", version = "0.2.0" }
 
 [profile.release]
 lto = "thin"

@@ -25,7 +25,7 @@ fn main() -> int {
     // formats compose: JSON in, TOML out (PRD §7)
     println(toml::to_string(conf).unwrap().trim())
 
-    let path = "/tmp/wscript_config_tool.toml"
+    let path = "/tmp/jarrah_config_tool.toml"
     fs::write(path, toml::to_string(conf).unwrap()).unwrap()
     let ok = fs::exists(path)
     fs::remove_file(path).unwrap()

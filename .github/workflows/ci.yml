@@ -179,10 +179,10 @@ jobs:
           SUMMARY
 
   # ── CLI binaries ──────────────────────────────────────────────────────────
-  # Build the `wscript` CLI (run/check/repl/lsp) for Linux + Windows on x86_64
+  # Build the `jarrah` CLI (run/check/repl/lsp) for Linux + Windows on x86_64
   # so the release can ship downloadable binaries. Native runners rather than
   # `cross`: nothing in the workspace needs a C toolchain. Version-stamped
-  # first, so `wscript --version` — which reads CARGO_PKG_VERSION — matches the
+  # first, so `jarrah --version` — which reads CARGO_PKG_VERSION — matches the
   # tag it was published under.
   #
   # Gated on every check job, not just `test`: a release is the one build whose
@@ -201,11 +201,11 @@ jobs:
         include:
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
-            bin: wscript
+            bin: jarrah
             suffix: linux-x86_64
           - os: windows-latest
             target: x86_64-pc-windows-msvc
-            bin: wscript.exe
+            bin: jarrah.exe
             suffix: windows-x86_64.exe
     steps:
       - uses: actions/checkout@v7
@@ -219,15 +219,15 @@ jobs:
       - name: Stamp version
         run: just release-stamp "${{ needs.version.outputs.version }}"
       - name: Build
-        run: cargo build -p wscript-cli --bin wscript --release --target ${{ matrix.target }}
+        run: cargo build -p jarrah-cli --bin jarrah --release --target ${{ matrix.target }}
       - name: Stage asset
         run: |
           V="${{ needs.version.outputs.version }}"
-          cp "target/${{ matrix.target }}/release/${{ matrix.bin }}" "wscript-$V-${{ matrix.suffix }}"
+          cp "target/${{ matrix.target }}/release/${{ matrix.bin }}" "jarrah-$V-${{ matrix.suffix }}"
       - uses: actions/upload-artifact@v7
         with:
           name: cli-${{ matrix.target }}
-          path: wscript-*-${{ matrix.suffix }}
+          path: jarrah-*-${{ matrix.suffix }}
           retention-days: 1
 
   # ── Release ───────────────────────────────────────────────────────────────
