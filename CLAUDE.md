@@ -4,7 +4,7 @@ Project context for Claude Code.
 
 ## Project Purpose
 
-**jarrah** is a scripting language implemented in Rust. The product
+**wscript** is a scripting language implemented in Rust. The product
 requirements live in `docs/PRD.md` — read that first; it is the source of
 truth for language design and scope.
 
@@ -16,14 +16,14 @@ tooling (REPL/LSP/wscript.toml), and polish (diagnostics/docs/benchmarks).
 
 ## Layout
 
-Cargo workspace per PRD §2: `jarrah` (umbrella/embedding API), `jarrah-core`
-(shared types/bytecode/values), `jarrah-compiler`, `jarrah-vm`, `jarrah-std`,
-`jarrah-macros` (`#[derive(Script)]`), `jarrah-cli` (binary `jarrah`),
+Cargo workspace per PRD §2: `wscript` (umbrella/embedding API), `wscript-core`
+(shared types/bytecode/values), `wscript-compiler`, `wscript-vm`, `wscript-std`,
+`wscript-macros` (`#[derive(Script)]`), `wscript-cli` (binary `wscript`),
 `benchmarks`. Script behaviour tests live in `tests/scripts/*.wscript`; three
-suites consume that corpus — `jarrah-cli/tests/scripts.rs` asserts output via
-`// expect:` directives, `jarrah-cli/tests/fuel_snapshot.rs` records what
+suites consume that corpus — `wscript-cli/tests/scripts.rs` asserts output via
+`// expect:` directives, `wscript-cli/tests/fuel_snapshot.rs` records what
 each script costs to run in `tests/fuel.snap`, so adding a script means
-regenerating that table too, and `jarrah-cli/tests/verify_corpus.rs` checks
+regenerating that table too, and `wscript-cli/tests/verify_corpus.rs` checks
 that what the emitter produced for it is in range. Every `.wscript` directly
 in that directory is run as an entry by all three, so files that exist only to
 be `use`d by another script live in `tests/scripts/modules/`.
@@ -53,14 +53,14 @@ the skill (delete `.claude/skills/wscript` first — stale files aren't wiped).
 - Regenerate the fuel table after adding a corpus script or changing what
   execution costs: `just fuel-regen`. Fuel is observable behaviour — a moved
   number in `tests/fuel.snap` is a behavioural diff to review, not noise.
-- `jarrah-cli/tests/fuzz.rs` gives random and mutated scripts to the compiler,
+- `wscript-cli/tests/fuzz.rs` gives random and mutated scripts to the compiler,
   with a fixed seed and a time limit in `just ci::check`. After a change to the
   lexer, parser, checker or emitter, run it longer: `just fuzz-run <seconds>
   <seed>`. Its header says how to find the input of a failure.
 - Releases are trailer-gated CI, never a hand-made tag. An empty commit on
   `main` carrying `pre-release: true` (or `release: true`) makes
   `.github/workflows/ci.yml` compute the version from the conventional commits
-  since the last `v*` tag, build the `jarrah` binaries and cut the GitHub
+  since the last `v*` tag, build the `wscript` binaries and cut the GitHub
   release; a push with neither trailer only runs the checks. That empty commit
   is the **one** thing pushed straight to `main` — it carries no tree change, so
   there is nothing for the board's stages to gate. Never add a `release:`

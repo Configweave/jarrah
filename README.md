@@ -1,4 +1,4 @@
-# jarrah
+# wscript
 
 An embeddable, statically typed, Rust-flavored scripting language —
 occupying the niche for Rust applications that Lua occupies for C
@@ -57,13 +57,13 @@ What sets it apart from Lua/Rhai/Rune:
 
 | crate | contents |
 |---|---|
-| `jarrah` | umbrella: embedding API (`Context`, `Vm`, `ScriptFn`, `Shared`), re-exports |
-| `jarrah-core` | shared types: spans, diagnostics, type repr, bytecode, values, registry |
-| `jarrah-compiler` | lexer, error-recovering parser, type checker, bytecode emitter |
-| `jarrah-vm` | register-based VM (one per thread; `Context`/units shared across threads) |
-| `jarrah-std` | stdlib: math, fs, process, json/toml/xml over one `Value` type — capability-style, feature-gated |
-| `jarrah-macros` | `#[derive(Script)]` |
-| `jarrah-cli` | the `jarrah` binary: `run`, `check`, `repl`, `lsp` |
+| `wscript` | umbrella: embedding API (`Context`, `Vm`, `ScriptFn`, `Shared`), re-exports |
+| `wscript-core` | shared types: spans, diagnostics, type repr, bytecode, values, registry |
+| `wscript-compiler` | lexer, error-recovering parser, type checker, bytecode emitter |
+| `wscript-vm` | register-based VM (one per thread; `Context`/units shared across threads) |
+| `wscript-std` | stdlib: math, fs, process, json/toml/xml over one `Value` type — capability-style, feature-gated |
+| `wscript-macros` | `#[derive(Script)]` |
+| `wscript-cli` | the `wscript` binary: `run`, `check`, `repl`, `lsp` |
 
 ## CLI
 
@@ -101,7 +101,7 @@ seed. `just fuzz-run 600 7` does it for 600 seconds with seed 7.
 ### Releases
 
 Releases are cut by CI from `main`; nothing is tagged by hand. An empty commit
-carrying a trailer publishes a tag and the `jarrah` binaries for
+carrying a trailer publishes a tag and the `wscript` binaries for
 `x86_64-unknown-linux-gnu` and `x86_64-pc-windows-msvc`:
 
 ```sh
@@ -116,6 +116,6 @@ reproduce a release build locally.
 
 ## License
 
-jarrah is licensed under the MIT License. See [LICENSE](LICENSE) for the full
+wscript is licensed under the MIT License. See [LICENSE](LICENSE) for the full
 text. The license is set as `license = "MIT"` in `[workspace.package]` in
 `Cargo.toml`.
