@@ -14,7 +14,7 @@ pub enum StrPart {
 /// cannot reach the language and miss the editor.
 ///
 /// Interface-only keywords are separated because they are not part of the
-/// script surface — `mod` and `const` appear in `.wscripti` files (PRD §9.1)
+/// script surface — `mod` and `const` appear in `.jrhi` files (PRD §9.1)
 /// and nowhere a script author writes.
 macro_rules! keywords {
     (
@@ -106,7 +106,7 @@ pub enum TokenKind {
     KwFalse,
     KwDyn,
     KwSelf,
-    /// Interface files (`.wscripti`) only.
+    /// Interface files (`.jrhi`) only.
     KwMod,
     KwConst,
 

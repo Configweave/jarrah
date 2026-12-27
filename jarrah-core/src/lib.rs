@@ -10,6 +10,7 @@ pub mod contents;
 pub mod defs;
 pub mod diag;
 pub mod fault;
+pub mod file_names;
 pub mod fmt_spec;
 pub mod host;
 pub mod module;

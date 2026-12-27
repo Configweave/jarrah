@@ -1,5 +1,5 @@
 E0270  1:5-1:10
-  `mod` blocks are only valid in `.wscripti` interface files
+  `mod` blocks are only valid in `.jrhi` interface files
   help: modules are registered by the host (PRD §3.9); scripts import them with `use`
 
 E0102  2:5-2:8

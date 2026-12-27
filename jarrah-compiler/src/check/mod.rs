@@ -819,7 +819,7 @@ impl<'a> Checker<'a> {
     }
 
     /// `mod` blocks, `const` items, bodyless fns and `#[opaque]` are the
-    /// `.wscripti` interface grammar (PRD §9.1) — reject them in scripts.
+    /// `.jrhi` interface grammar (PRD §9.1) — reject them in scripts.
     fn reject_interface_items(&mut self) {
         for item in &self.file().items {
             match item {
@@ -829,7 +829,7 @@ impl<'a> Checker<'a> {
                         Diagnostic::error(
                             "E0270",
                             span,
-                            "`mod` blocks are only valid in `.wscripti` interface files",
+                            "`mod` blocks are only valid in `.jrhi` interface files",
                         )
                         .with_help(
                             "modules are registered by the host (PRD §3.9); scripts import \
@@ -843,7 +843,7 @@ impl<'a> Checker<'a> {
                         Diagnostic::error(
                             "E0270",
                             span,
-                            "`const` items are only valid in `.wscripti` interface files",
+                            "`const` items are only valid in `.jrhi` interface files",
                         )
                         .with_help("use a `let` binding inside a function instead"),
                     );
@@ -857,7 +857,7 @@ impl<'a> Checker<'a> {
                             format!("function `{}` is missing a body", f.name.name),
                         )
                         .with_help(
-                            "bodyless declarations are only valid in `.wscripti` interface files",
+                            "bodyless declarations are only valid in `.jrhi` interface files",
                         ),
                     );
                 }
@@ -867,7 +867,7 @@ impl<'a> Checker<'a> {
                         Diagnostic::error(
                             "E0270",
                             span,
-                            "`#[opaque]` is only valid in `.wscripti` interface files",
+                            "`#[opaque]` is only valid in `.jrhi` interface files",
                         )
                         .with_help(
                             "opaque types are registered by the host with \
@@ -900,7 +900,7 @@ impl<'a> Checker<'a> {
                                     format!("method `{}` is missing a body", f.name.name),
                                 )
                                 .with_help(
-                                    "bodyless declarations are only valid in `.wscripti` \
+                                    "bodyless declarations are only valid in `.jrhi` \
                                      interface files",
                                 ),
                             );
@@ -937,7 +937,7 @@ impl<'a> Checker<'a> {
             let Item::Use(u) = item else { continue };
             // Resolution order (documented): registered host module
             // first, then imported script file. Path-form uses
-            // (`use "./x.wscript"`) are script files by construction.
+            // (`use "./x.jrh"`) are script files by construction.
             let host_idx = if u.path_lit.is_some() {
                 None
             } else {
@@ -971,7 +971,7 @@ impl<'a> Checker<'a> {
                             } else {
                                 format!(
                                     "registered modules: {}; script files import by name \
-                                     (sibling file or src_roots) or path (`use \"./x.wscript\"`)",
+                                     (sibling file or src_roots) or path (`use \"./x.jrh\"`)",
                                     known.join(", ")
                                 )
                             },
@@ -1007,7 +1007,7 @@ impl<'a> Checker<'a> {
                                 "E0201",
                                 span,
                                 msg,
-                                "check the module's `.wscripti` interface for available items",
+                                "check the module's `.jrhi` interface for available items",
                             );
                         }
                     }

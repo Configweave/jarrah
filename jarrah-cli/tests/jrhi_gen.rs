@@ -1,15 +1,15 @@
-//! The `.wscripti` format end to end: emit a registry, read it back, and
+//! The `.jrhi` format end to end: emit a registry, read it back, and
 //! insist nothing was lost on the way.
 //!
-//! Keeps `jarrah-std/wscripti/std.wscripti` in sync with the actual
+//! Keeps `jarrah-std/jrhi/std.jrhi` in sync with the actual
 //! registrations (PRD §9.1: jarrah-std ships generated interface files),
 //! proves the interface parses with the same parser as scripts, and pins
 //! what an interface may and may not declare. It lives in `jarrah-cli`
 //! because that is the crate that can see the stdlib and the umbrella
 //! `Context` at once — the code under test is `jarrah-compiler`'s
-//! `wscripti` module.
+//! `jrhi` module.
 //!
-//! Regenerate with: `JARRAH_REGEN_WSCRIPTI=1 cargo test -p jarrah-cli --test wscripti_gen`
+//! Regenerate with: `JARRAH_REGEN_JRHI=1 cargo test -p jarrah-cli --test jrhi_gen`
 
 use std::path::PathBuf;
 
@@ -19,7 +19,7 @@ use jarrah_core::bytecode::Const;
 fn interface_field_can_name_a_later_struct() {
     let mut reg = jarrah::Registry::new();
     let src = "struct A { b: B }\nstruct B { n: int }";
-    let (diags, _) = jarrah_compiler::wscripti::load(src, &mut reg);
+    let (diags, _) = jarrah_compiler::jrhi::load(src, &mut reg);
     assert!(diags.is_empty(), "{diags:?}");
     let a = reg.defs.id_of("A").unwrap();
     let b = reg.defs.id_of("B").unwrap();
@@ -31,7 +31,7 @@ fn interface_field_can_name_a_later_struct() {
 fn interface_types_can_reference_each_other() {
     let mut reg = jarrah::Registry::new();
     let src = "enum Link { End, Next(Node) }\nstruct Node { link: Link }";
-    let (diags, _) = jarrah_compiler::wscripti::load(src, &mut reg);
+    let (diags, _) = jarrah_compiler::jrhi::load(src, &mut reg);
     assert!(diags.is_empty(), "{diags:?}");
     let link = reg.defs.id_of("Link").unwrap();
     let node = reg.defs.id_of("Node").unwrap();
@@ -41,11 +41,11 @@ fn interface_types_can_reference_each_other() {
     assert_eq!(fields[0].1, jarrah::Type::Named(link));
 }
 
-fn wscripti_path() -> PathBuf {
+fn jrhi_path() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .unwrap()
-        .join("jarrah-std/wscripti/std.wscripti")
+        .join("jarrah-std/jrhi/std.jrhi")
 }
 
 fn current_interface() -> String {
@@ -57,10 +57,10 @@ fn current_interface() -> String {
 }
 
 #[test]
-fn std_wscripti_is_in_sync() {
+fn std_jrhi_is_in_sync() {
     let expected = current_interface();
-    let path = wscripti_path();
-    if std::env::var("JARRAH_REGEN_WSCRIPTI").is_ok() {
+    let path = jrhi_path();
+    if std::env::var("JARRAH_REGEN_JRHI").is_ok() {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, &expected).unwrap();
         return;
@@ -69,14 +69,14 @@ fn std_wscripti_is_in_sync() {
     assert_eq!(
         on_disk,
         expected,
-        "stale {}; regenerate with JARRAH_REGEN_WSCRIPTI=1 cargo test -p jarrah-cli --test wscripti_gen",
+        "stale {}; regenerate with JARRAH_REGEN_JRHI=1 cargo test -p jarrah-cli --test jrhi_gen",
         path.display()
     );
 }
 
 #[test]
-fn std_wscripti_parses_with_the_script_parser() {
-    // PRD §9.1: the .wscripti grammar is a strict subset of the language
+fn std_jrhi_parses_with_the_script_parser() {
+    // PRD §9.1: the .jrhi grammar is a strict subset of the language
     // grammar — the same parser must accept it without diagnostics.
     let text = current_interface();
     let parsed = jarrah_compiler::parse(&text);
@@ -99,7 +99,7 @@ fn declared_parameter_names_round_trip() {
     );
 
     let mut reg = jarrah::Registry::new();
-    let (diags, _index) = jarrah_compiler::wscripti::load(&text, &mut reg);
+    let (diags, _index) = jarrah_compiler::jrhi::load(&text, &mut reg);
     assert!(diags.is_empty(), "{diags:?}");
 
     let math = reg.module("math").expect("math module");
@@ -161,7 +161,7 @@ fn zoo_interface() -> String {
 fn check_and_run_agree_on_host_const_values() {
     let live = jarrah::Context::new().module(const_zoo());
     let mut from_interface = jarrah::Registry::new();
-    let (diags, _index) = jarrah_compiler::wscripti::load(&zoo_interface(), &mut from_interface);
+    let (diags, _index) = jarrah_compiler::jrhi::load(&zoo_interface(), &mut from_interface);
     assert!(diags.is_empty(), "{diags:?}");
 
     let src = "use zoo\nfn main() -> int { zoo::MAX_PANES }";
@@ -187,7 +187,7 @@ fn check_and_run_agree_on_host_const_values() {
 fn const_values_round_trip() {
     let text = zoo_interface();
     let mut reg = jarrah::Registry::new();
-    let (diags, _index) = jarrah_compiler::wscripti::load(&text, &mut reg);
+    let (diags, _index) = jarrah_compiler::jrhi::load(&text, &mut reg);
     assert!(diags.is_empty(), "{diags:?}\n--- text ---\n{text}");
 
     let original = const_zoo();
@@ -231,7 +231,7 @@ fn every_escapable_character_round_trips() {
     let text = jarrah::Context::new().module(m).interface_text();
 
     let mut reg = jarrah::Registry::new();
-    let (diags, _index) = jarrah_compiler::wscripti::load(&text, &mut reg);
+    let (diags, _index) = jarrah_compiler::jrhi::load(&text, &mut reg);
     assert!(diags.is_empty(), "{diags:?}\n--- text ---\n{text}");
 
     let consts = &reg.module("chars").expect("chars module").consts;
@@ -286,7 +286,7 @@ fn a_constant_without_a_usable_value_is_reported() {
         ),
     ] {
         let mut reg = jarrah::Registry::new();
-        let (diags, _index) = jarrah_compiler::wscripti::load(src, &mut reg);
+        let (diags, _index) = jarrah_compiler::jrhi::load(src, &mut reg);
         // E0271 specifically: the interface loader rejected it, rather
         // than the parser having failed to reach it.
         assert!(
@@ -317,7 +317,7 @@ fn interfaces_cannot_declare_types_a_script_could_not_write() {
         ("mod m {\n    fn f(a0: List[dyn Nope])\n}\n", "E0212"),
     ] {
         let mut reg = jarrah::Registry::new();
-        let (diags, _index) = jarrah_compiler::wscripti::load(src, &mut reg);
+        let (diags, _index) = jarrah_compiler::jrhi::load(src, &mut reg);
         assert!(
             diags.iter().any(|d| d.code == code),
             "{src} should be rejected with {code}\n{diags:?}"
@@ -326,12 +326,12 @@ fn interfaces_cannot_declare_types_a_script_could_not_write() {
 }
 
 #[test]
-fn scripts_typecheck_against_wscripti_alone() {
+fn scripts_typecheck_against_jrhi_alone() {
     // PRD §9.1: the LSP/check can typecheck against interfaces with no
     // live host functions at all.
     let text = current_interface();
     let mut reg = jarrah::Registry::new();
-    let (diags, _index) = jarrah_compiler::wscripti::load(&text, &mut reg);
+    let (diags, _index) = jarrah_compiler::jrhi::load(&text, &mut reg);
     assert!(diags.is_empty(), "{diags:?}");
 
     let ok = jarrah_compiler::compile(

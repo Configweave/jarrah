@@ -20,7 +20,7 @@
 //! math.fn_("double", |x: i64| x * 2);
 //!
 //! let session = Session::builder().module(math).build();
-//! let compiled = session.compile("main.wscript", "fn main() -> int { 42 }")?;
+//! let compiled = session.compile("main.jrh", "fn main() -> int { 42 }")?;
 //! session.run(&compiled, VmConfig::default());
 //! # Ok::<(), jarrah::CompileFailure>(())
 //! ```
@@ -149,7 +149,7 @@ impl SessionBuilder {
     }
 
     /// Use an already-assembled registry, discarding anything registered
-    /// so far. This is the `.wscripti` path: `jarrah check` loads a
+    /// so far. This is the `.jrhi` path: `jarrah check` loads a
     /// manifest's interfaces into a fresh registry and hands it over
     /// whole, precisely so the CLI's own stdlib cannot shadow the
     /// embedder's modules (ADR-0002).
@@ -166,7 +166,7 @@ impl SessionBuilder {
     }
 
     /// Search these directories for `use name` imports, after the
-    /// importing file's own directory — `wscript.toml`'s `src_roots`.
+    /// importing file's own directory — `jarrah.toml`'s `src_roots`.
     /// They also widen what `use "path"` may load: see [`FsResolver`].
     /// Shorthand for [`SessionBuilder::resolver`] with an [`FsResolver`],
     /// and the reason the roots are hard to forget: they are set where
@@ -226,7 +226,7 @@ mod tests {
     #[test]
     fn compiles_and_runs_an_entry_file() {
         let s = Session::builder().build();
-        let c = s.compile("main.wscript", "fn main() -> int { 7 }").unwrap();
+        let c = s.compile("main.jrh", "fn main() -> int { 7 }").unwrap();
         assert!(matches!(
             s.run(&c, VmConfig::default()),
             RunOutcome::Exited(7)
@@ -239,7 +239,7 @@ mod tests {
     fn imports_resolve_through_the_session_resolver() {
         let c = session()
             .compile(
-                "main.wscript",
+                "main.jrh",
                 "use helper\nfn main() -> int { helper::double(21) }",
             )
             .unwrap();
@@ -250,7 +250,7 @@ mod tests {
     fn a_session_without_that_resolver_cannot_find_the_import() {
         let Err(err) = Session::builder()
             .build()
-            .compile("main.wscript", "use helper\nfn main() {}")
+            .compile("main.jrh", "use helper\nfn main() {}")
         else {
             panic!("`use helper` must not resolve without a resolver that knows it");
         };
@@ -265,7 +265,7 @@ mod tests {
     /// program does not compile.
     #[test]
     fn analyze_returns_tables_for_a_broken_program() {
-        let a = session().analyze("main.wscript", "fn main() -> int { \"nope\" }");
+        let a = session().analyze("main.jrh", "fn main() -> int { \"nope\" }");
         assert!(
             a.check
                 .diags
@@ -279,9 +279,7 @@ mod tests {
     #[test]
     fn exit_code_is_masked_to_a_byte() {
         let s = Session::builder().build();
-        let c = s
-            .compile("main.wscript", "fn main() -> int { 300 }")
-            .unwrap();
+        let c = s.compile("main.jrh", "fn main() -> int { 300 }").unwrap();
         assert!(matches!(
             s.run(&c, VmConfig::default()),
             RunOutcome::Exited(44)
@@ -291,7 +289,7 @@ mod tests {
     #[test]
     fn a_unit_returning_main_exits_zero() {
         let s = Session::builder().build();
-        let c = s.compile("main.wscript", "fn main() { }").unwrap();
+        let c = s.compile("main.jrh", "fn main() { }").unwrap();
         assert!(matches!(
             s.run(&c, VmConfig::default()),
             RunOutcome::Exited(0)
@@ -301,9 +299,7 @@ mod tests {
     #[test]
     fn no_main_is_reported_rather_than_faulting() {
         let s = Session::builder().build();
-        let c = s
-            .compile("lib.wscript", "fn helper() -> int { 1 }")
-            .unwrap();
+        let c = s.compile("lib.jrh", "fn helper() -> int { 1 }").unwrap();
         assert!(matches!(s.run(&c, VmConfig::default()), RunOutcome::NoMain));
     }
 
@@ -314,7 +310,7 @@ mod tests {
         let s = Session::builder().module(m).build();
         let c = s
             .compile(
-                "main.wscript",
+                "main.jrh",
                 "use mathx\nfn main() -> int { mathx::double(21) }",
             )
             .unwrap();
@@ -343,7 +339,7 @@ mod tests {
         let clone = s.clone();
         assert!(
             clone
-                .compile("main.wscript", "use helper\nfn main() {}")
+                .compile("main.jrh", "use helper\nfn main() {}")
                 .is_ok()
         );
     }

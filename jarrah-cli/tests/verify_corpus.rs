@@ -24,13 +24,13 @@ fn workspace_root() -> PathBuf {
         .to_path_buf()
 }
 
-/// Every `.wscript` directly under `dir`, sorted.
+/// Every `.jrh` directly under `dir`, sorted.
 fn scripts_in(dir: &Path) -> Vec<PathBuf> {
     let mut paths: Vec<PathBuf> = std::fs::read_dir(dir)
         .unwrap_or_else(|e| panic!("cannot read {}: {e}", dir.display()))
         .filter_map(|e| e.ok())
         .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|x| x == "wscript"))
+        .filter(|p| p.extension().is_some_and(|x| x == "jrh"))
         .collect();
     assert!(!paths.is_empty(), "no scripts under {}", dir.display());
     paths.sort();

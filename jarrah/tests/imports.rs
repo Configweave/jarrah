@@ -32,7 +32,7 @@ fn compile_as(entry: &Path, roots: Vec<PathBuf>, import: &str) -> Result<Compile
 }
 
 fn compile(base: &Path, roots: Vec<PathBuf>, import: &str) -> Result<Compiled, CompileFailure> {
-    compile_as(&base.join("project/main.wscript"), roots, import)
+    compile_as(&base.join("project/main.jrh"), roots, import)
 }
 
 /// The import is an error, and no text but the entry's reaches the host.
@@ -63,12 +63,12 @@ fn assert_loaded(result: Result<Compiled, CompileFailure>) {
 #[test]
 fn a_parent_path_does_not_leave_the_entry_directory() {
     let base = tree("parent");
-    write(base.join("outside.wscript"), HELPER);
-    assert_refused(compile(&base, vec![], "\"../outside.wscript\" as x"));
+    write(base.join("outside.jrh"), HELPER);
+    assert_refused(compile(&base, vec![], "\"../outside.jrh\" as x"));
     assert_refused(compile(
         &base,
         vec![],
-        "\"./../project/../outside.wscript\" as x",
+        "\"./../project/../outside.jrh\" as x",
     ));
 }
 
@@ -76,14 +76,14 @@ fn a_parent_path_does_not_leave_the_entry_directory() {
 #[test]
 fn a_sibling_directory_with_the_same_prefix_is_outside() {
     let base = tree("prefix");
-    write(base.join("project-old/x.wscript"), HELPER);
-    assert_refused(compile(&base, vec![], "\"../project-old/x.wscript\" as x"));
+    write(base.join("project-old/x.jrh"), HELPER);
+    assert_refused(compile(&base, vec![], "\"../project-old/x.jrh\" as x"));
 }
 
 #[test]
 fn an_absolute_path_does_not_leave_the_entry_directory() {
     let base = tree("absolute");
-    let outside = write(base.join("outside.wscript"), HELPER);
+    let outside = write(base.join("outside.jrh"), HELPER);
     let import = format!("{:?} as x", outside.to_string_lossy());
     assert_refused(compile(&base, vec![], &import));
 }
@@ -95,7 +95,7 @@ fn a_file_with_another_ending_is_not_loaded() {
     write(base.join("project/notes.txt"), SECRET);
     for import in ["\"./passwd\" as x", "\"./notes.txt\" as x"] {
         let message = assert_refused(compile(&base, vec![], import));
-        assert!(message.contains("`.wscript`"), "{message}");
+        assert!(message.contains("`.jrh`"), "{message}");
     }
 }
 
@@ -111,14 +111,14 @@ fn a_system_file_is_not_loaded() {
 fn a_symbolic_link_does_not_leave_the_entry_directory() {
     use std::os::unix::fs::symlink;
     let base = tree("symlink");
-    let outside = write(base.join("outside.wscript"), HELPER);
-    write(base.join("elsewhere/lib.wscript"), HELPER);
-    symlink(&outside, base.join("project/x.wscript")).unwrap();
+    let outside = write(base.join("outside.jrh"), HELPER);
+    write(base.join("elsewhere/lib.jrh"), HELPER);
+    symlink(&outside, base.join("project/x.jrh")).unwrap();
     symlink(base.join("elsewhere"), base.join("project/linked")).unwrap();
 
-    assert_refused(compile(&base, vec![], "\"./x.wscript\""));
+    assert_refused(compile(&base, vec![], "\"./x.jrh\""));
     assert_refused(compile(&base, vec![], "x"));
-    assert_refused(compile(&base, vec![], "\"./linked/lib.wscript\" as x"));
+    assert_refused(compile(&base, vec![], "\"./linked/lib.jrh\" as x"));
 }
 
 /// The ending that counts is the one of the file that is read.
@@ -127,8 +127,8 @@ fn a_symbolic_link_does_not_leave_the_entry_directory() {
 fn a_symbolic_link_does_not_hide_another_ending() {
     let base = tree("symlink-ending");
     let secret = write(base.join("project/secret.env"), SECRET);
-    std::os::unix::fs::symlink(secret, base.join("project/x.wscript")).unwrap();
-    assert_refused(compile(&base, vec![], "\"./x.wscript\""));
+    std::os::unix::fs::symlink(secret, base.join("project/x.jrh")).unwrap();
+    assert_refused(compile(&base, vec![], "\"./x.jrh\""));
 }
 
 /// The answer for a file outside is the one for a file that is not there, so
@@ -136,9 +136,9 @@ fn a_symbolic_link_does_not_hide_another_ending() {
 #[test]
 fn a_refused_file_looks_like_a_missing_one() {
     let base = tree("oracle");
-    write(base.join("there.wscript"), HELPER);
-    let there = assert_refused(compile(&base, vec![], "\"../there.wscript\" as x"));
-    let gone = assert_refused(compile(&base, vec![], "\"../gone.wscript\" as x"));
+    write(base.join("there.jrh"), HELPER);
+    let there = assert_refused(compile(&base, vec![], "\"../there.jrh\" as x"));
+    let gone = assert_refused(compile(&base, vec![], "\"../gone.jrh\" as x"));
     assert_eq!(there.replace("there", "gone"), gone);
 }
 
@@ -146,20 +146,20 @@ fn a_refused_file_looks_like_a_missing_one() {
 #[test]
 fn a_symbolic_link_inside_the_entry_directory_loads() {
     let base = tree("symlink-inside");
-    let real = write(base.join("project/v2/real.wscript"), HELPER);
-    std::os::unix::fs::symlink(real, base.join("project/x.wscript")).unwrap();
+    let real = write(base.join("project/v2/real.jrh"), HELPER);
+    std::os::unix::fs::symlink(real, base.join("project/x.jrh")).unwrap();
     assert_loaded(compile(&base, vec![], "x"));
 }
 
 #[test]
 fn files_below_the_entry_directory_load() {
     let base = tree("below");
-    let x = write(base.join("project/x.wscript"), HELPER);
-    write(base.join("project/sub/x.wscript"), HELPER);
+    let x = write(base.join("project/x.jrh"), HELPER);
+    write(base.join("project/sub/x.jrh"), HELPER);
     assert_loaded(compile(&base, vec![], "x"));
-    assert_loaded(compile(&base, vec![], "\"./x.wscript\""));
-    assert_loaded(compile(&base, vec![], "\"./sub/x.wscript\""));
-    assert_loaded(compile(&base, vec![], "\"../project/x.wscript\""));
+    assert_loaded(compile(&base, vec![], "\"./x.jrh\""));
+    assert_loaded(compile(&base, vec![], "\"./sub/x.jrh\""));
+    assert_loaded(compile(&base, vec![], "\"../project/x.jrh\""));
     let absolute = format!("{:?}", x.to_string_lossy());
     assert_loaded(compile(&base, vec![], &absolute));
 }
@@ -170,11 +170,11 @@ fn files_below_the_entry_directory_load() {
 fn an_imported_file_reaches_the_entry_directory() {
     let base = tree("nested");
     write(
-        base.join("project/sub/x.wscript"),
-        "use \"../y.wscript\"\nfn n() -> int { y::m() }",
+        base.join("project/sub/x.jrh"),
+        "use \"../y.jrh\"\nfn n() -> int { y::m() }",
     );
-    write(base.join("project/y.wscript"), "fn m() -> int { 7 }");
-    match compile(&base, vec![], "\"./sub/x.wscript\"") {
+    write(base.join("project/y.jrh"), "fn m() -> int { 7 }");
+    match compile(&base, vec![], "\"./sub/x.jrh\"") {
         Ok(c) => assert_eq!(c.sources.len(), 3),
         Err(f) => panic!("{:?}", f.diags),
     }
@@ -184,11 +184,11 @@ fn an_imported_file_reaches_the_entry_directory() {
 #[test]
 fn files_below_a_source_root_load() {
     let base = tree("root");
-    write(base.join("lib/x.wscript"), HELPER);
+    write(base.join("lib/x.jrh"), HELPER);
     let roots = vec![base.join("lib")];
     assert_loaded(compile(&base, roots.clone(), "x"));
-    assert_loaded(compile(&base, roots, "\"../lib/x.wscript\""));
-    assert_refused(compile(&base, vec![], "\"../lib/x.wscript\""));
+    assert_loaded(compile(&base, roots, "\"../lib/x.jrh\""));
+    assert_refused(compile(&base, vec![], "\"../lib/x.jrh\""));
 }
 
 /// A host with an ending of its own keeps it: the ending of the entry file is

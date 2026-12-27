@@ -16,7 +16,7 @@ use std::process::ExitCode;
 
 use diag_render::Renderer;
 use jarrah::{PrintHook, RunOutcome, VmConfig};
-use manifest::{Mode, project_for};
+use manifest::{Mode, Project, project_for};
 
 pub fn read_source(path: &str) -> Result<String, ExitCode> {
     std::fs::read_to_string(path).map_err(|e| {
@@ -45,6 +45,14 @@ pub enum Outcome {
     Failed,
 }
 
+/// Write the warnings for the old names of the manifest and the interface
+/// files. Those of the scripts come with the diagnostics of the compiler.
+fn report_old_names(project: &Project, err: &mut Renderer) {
+    for old in &project.old_names {
+        let _ = writeln!(err, "warning: {}", old.message);
+    }
+}
+
 /// Compile and run `path`, delivering script output to `out` and
 /// diagnostics to `err`.
 ///
@@ -60,7 +68,9 @@ pub fn run_script(
         let _ = writeln!(err, "error: cannot read `{path}`");
         return Outcome::Failed;
     };
-    let session = project_for(Path::new(path), Mode::Run { script_args }).session;
+    let project = project_for(Path::new(path), Mode::Run { script_args });
+    report_old_names(&project, err);
+    let session = project.session;
     let compiled = match session.compile(path, &source) {
         Ok(c) => c,
         Err(failure) => {
@@ -110,10 +120,12 @@ pub fn cmd_check(path: &str) -> ExitCode {
         Ok(s) => s,
         Err(c) => return c,
     };
-    // `jarrah check` honors wscript.toml's .wscripti interfaces — that
+    // `jarrah check` honors jarrah.toml's .jrhi interfaces — that
     // is what `Mode::Check` means (PRD §8/§9.1, ADR-0002).
-    let session = project_for(Path::new(path), Mode::Check).session;
+    let project = project_for(Path::new(path), Mode::Check);
     let mut err = Renderer::stderr();
+    report_old_names(&project, &mut err);
+    let session = project.session;
     match session.compile(path, &source) {
         Ok(c) => {
             err.render_multi(&c.sources, &c.unit.source_map, &c.warnings);

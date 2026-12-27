@@ -760,7 +760,7 @@ impl<'a> Checker<'a> {
                     "E0201",
                     item.span,
                     format!("module `{module}` has no item `{name}`"),
-                    "check the module's `.wscripti` interface for available items",
+                    "check the module's `.jrhi` interface for available items",
                 );
                 Type::Error
             }
@@ -1221,7 +1221,7 @@ impl<'a> Checker<'a> {
                                 "E0201",
                                 second.span,
                                 format!("module `{module}` has no item `{name}`"),
-                                "check the module's `.wscripti` interface for available items",
+                                "check the module's `.jrhi` interface for available items",
                             );
                             return None;
                         }

@@ -1,7 +1,7 @@
 //! Lowering a syntactic [`TypeExpr`] to a semantic [`Type`].
 //!
 //! One implementation, two callers: the checker lowers the types a script
-//! writes, and the `.wscripti` loader (`crate::wscripti`) lowers the types
+//! writes, and the `.jrhi` loader (`crate::jrhi`) lowers the types
 //! a host declares. The scopes differ — only a script has generic type
 //! parameters in scope — but what counts as a well-formed type must not,
 //! or an interface can declare something no script could ever write. It
@@ -70,7 +70,7 @@ pub(crate) fn is_reference_type(t: &Type) -> bool {
 /// Separate from [`resolve_type`] because the editor's index has to answer
 /// the same question from a name with no `TypeExpr` and no scope to report
 /// into — and answering it with a second copy of this list is how the two
-/// definitions of a `.wscripti` type drifted in the first place.
+/// definitions of a `.jrhi` type drifted in the first place.
 pub(crate) fn primitive_named(name: &str) -> Option<Type> {
     Some(match name {
         "int" => Type::Int,

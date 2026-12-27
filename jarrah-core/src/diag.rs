@@ -161,7 +161,7 @@ pub static CODES: &[RegisteredCode] = &[
     ),
     covered(
         "E0103",
-        "supported attributes: #[derive(...)] (and #[opaque] in .wscripti files)",
+        "supported attributes: #[derive(...)] (and #[opaque] in .jrhi files)",
     ),
     covered(
         "E0104",
@@ -216,10 +216,7 @@ pub static CODES: &[RegisteredCode] = &[
         "E0200",
         "modules must be registered by the host before scripts can `use` them",
     ),
-    covered(
-        "E0201",
-        "check the module's .wscripti interface for its items",
-    ),
+    covered("E0201", "check the module's .jrhi interface for its items"),
     covered(
         "E0202",
         "type names are unique across script, host and builtin types",
@@ -422,7 +419,7 @@ pub static CODES: &[RegisteredCode] = &[
     // ------------------------------------------------------ interface
     covered(
         "E0270",
-        "this form belongs to .wscripti interface files, not scripts",
+        "this form belongs to .jrhi interface files, not scripts",
     ),
     covered(
         "E0271",
@@ -457,6 +454,13 @@ pub static CODES: &[RegisteredCode] = &[
     covered(
         "W0002",
         "remove the unreachable arm or reorder the patterns",
+    ),
+    exempt(
+        "W0003",
+        "the old name still works; after the rename, change each `use \"path\"` \
+         and each manifest entry that names the file",
+        "it is about the name of a file, and a fixture is compiled as text \
+         without one. Covered by `jarrah/tests/old_names.rs`.",
     ),
 ];
 

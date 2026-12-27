@@ -31,7 +31,7 @@ use std::time::{Duration, Instant};
 use jarrah::{
     Diagnostic, ImportSpec, Registry, ResolvedSource, Session, Severity, SourceMap, SourceResolver,
 };
-use jarrah_compiler::{lexer, wscripti};
+use jarrah_compiler::{jrhi, lexer};
 use jarrah_core::verify::verify_report;
 
 const GATE_SEED: u64 = 1;
@@ -313,13 +313,13 @@ impl SourceResolver for Scripts {
             ImportSpec::Name(name) => name,
             ImportSpec::Path(path) => {
                 let file = path.rsplit('/').next().unwrap_or(path);
-                file.strip_suffix(".wscript").unwrap_or(file)
+                file.strip_suffix(".jrh").unwrap_or(file)
             }
         };
         let src = self.0.get(name).ok_or("no such script")?;
         Ok(ResolvedSource {
             key: name.to_string(),
-            path: format!("{name}.wscript"),
+            path: format!("{name}.jrh"),
             src: src.clone(),
         })
     }
@@ -381,7 +381,7 @@ fn check_script(session: &Session, src: &str) -> Result<bool, Failure> {
     // The way of the language server, then the way of `jarrah run`. The
     // second one repeats the first up to the emitter, so a script with an
     // error does not need it.
-    let analysis = session.analyze("fuzz.wscript", src);
+    let analysis = session.analyze("fuzz.jrh", src);
     check_diags(
         &analysis.parse.diags,
         &analysis.source_map,
@@ -405,7 +405,7 @@ fn check_script(session: &Session, src: &str) -> Result<bool, Failure> {
     if analysis.parse.diags.iter().any(is_error) || analysis.check.diags.iter().any(is_error) {
         return Ok(false);
     }
-    match session.compile("fuzz.wscript", src) {
+    match session.compile("fuzz.jrh", src) {
         Ok(compiled) => {
             verify_report(&compiled.unit)
                 .map_err(|report| failure("the bytecode does not verify", report))?;
@@ -419,7 +419,7 @@ fn check_script(session: &Session, src: &str) -> Result<bool, Failure> {
 }
 
 fn check_interface(src: &str) -> Result<bool, Failure> {
-    let (diags, _) = wscripti::load(src, &mut Registry::new());
+    let (diags, _) = jrhi::load(src, &mut Registry::new());
     for d in &diags {
         if !span_is_on_text(src, d.span.lo, d.span.hi) {
             return Err(failure(
@@ -579,16 +579,16 @@ fn random_source_text_does_not_break_the_compiler() {
     };
 
     let (mut scripts, mut interfaces) = (Vec::new(), Vec::new());
-    sources_in("tests/scripts", "wscript", &mut scripts);
-    sources_in("examples", "wscript", &mut scripts);
+    sources_in("tests/scripts", "jrh", &mut scripts);
+    sources_in("examples", "jrh", &mut scripts);
     let by_name = |p: &PathBuf| {
         let name = p.file_stem().unwrap().to_string_lossy().into_owned();
         (name, std::fs::read_to_string(p).unwrap())
     };
     let resolver = Scripts(scripts.iter().map(by_name).collect());
-    sources_in("jarrah-compiler/tests/fixtures", "wscript", &mut scripts);
-    sources_in("jarrah-std/wscripti", "wscripti", &mut interfaces);
-    sources_in("jarrah-cli/tests/fixtures", "wscripti", &mut interfaces);
+    sources_in("jarrah-compiler/tests/fixtures", "jrh", &mut scripts);
+    sources_in("jarrah-std/jrhi", "jrhi", &mut interfaces);
+    sources_in("jarrah-cli/tests/fixtures", "jrhi", &mut interfaces);
     // The order of a directory differs between file systems.
     scripts.sort();
     interfaces.sort();
@@ -598,7 +598,7 @@ fn random_source_text_does_not_break_the_compiler() {
     };
 
     let tmp = Path::new(env!("CARGO_TARGET_TMPDIR"));
-    let last = tmp.join(format!("fuzz-{seed}-last.wscript"));
+    let last = tmp.join(format!("fuzz-{seed}-last.jrh"));
     let current = Arc::new(Mutex::new(String::new()));
     let (alive, beats) = channel();
     let run = Run {
@@ -639,11 +639,11 @@ fn random_source_text_does_not_break_the_compiler() {
         report.cases, report.compiled, report.slowest.0
     );
     // To look at when a case takes much longer than the others.
-    let slowest = tmp.join(format!("fuzz-{seed}-slowest.wscript"));
+    let slowest = tmp.join(format!("fuzz-{seed}-slowest.jrh"));
     std::fs::write(slowest, report.slowest.1.text()).expect("target/tmp is writable");
     let mut text = String::new();
     for (n, (kind, (case, input, detail))) in report.failures.iter().enumerate() {
-        let path = tmp.join(format!("fuzz-{seed}-failure-{n}.wscript"));
+        let path = tmp.join(format!("fuzz-{seed}-failure-{n}.jrh"));
         std::fs::write(&path, input.text()).expect("target/tmp is writable");
         text += &format!(
             "\n--- {kind}\ncase {case}, {}\n{detail}\n{}\n",

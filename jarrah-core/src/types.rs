@@ -1,7 +1,7 @@
 use crate::defs::{DefId, DefTable};
 
 /// The jarrah type representation, shared by the checker, host registration,
-/// and `.wscripti` generation.
+/// and `.jrhi` generation.
 ///
 /// User types are monomorphic (PRD §3.6); the only generic types are the
 /// compiler-special-cased built-ins, which get dedicated variants here.
@@ -49,7 +49,7 @@ impl Type {
         )
     }
 
-    /// Render the type for diagnostics and `.wscripti` files.
+    /// Render the type for diagnostics and `.jrhi` files.
     pub fn display(&self, defs: &DefTable) -> String {
         match self {
             Type::Int => "int".into(),
