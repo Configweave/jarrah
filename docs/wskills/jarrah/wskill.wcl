@@ -83,7 +83,7 @@ artifact training { kind = :training      entry = "wdoc/training/main.wcl"      
 
 source jarrah_repo {
   kind         = "repo"
-  locator      = "https://github.com/Configweave/wscript"
+  locator      = "https://github.com/Configweave/jarrah"
   covers       = "Source of truth for Jarrah: the workspace crates (compiler, vm, std, macros, cli) and the examples/ scripts."
   last_checked = "2026-07-10"
   reflects_version = "0.2.0"

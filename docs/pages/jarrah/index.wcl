@@ -56,7 +56,7 @@ page index { sites = [:jarrah]  title = "Why Jarrah?"  start = true
     lede     = "Rust applications that need a scripting layer have had to choose between untyped embeddable languages (Lua, Rhai, Rune) and the friction of a full language. Jarrah takes a different bet: type errors — including misuse of your registered Rust APIs — surface when the script **compiles**, not when it runs."
     footnote = "Open source · built in the open by Wil Taylor"
     lp_cta "Get started"  { href = "#start"  primary = true }
-    lp_cta "View source"  { href = "https://github.com/Configweave/wscript" }
+    lp_cta "View source"  { href = "https://github.com/Configweave/jarrah" }
   }
 
   lp_showcase {
@@ -181,8 +181,8 @@ page index { sites = [:jarrah]  title = "Why Jarrah?"  start = true
       }
       lp_footcol "Reference" { links = ref_links }
       lp_footcol "Project" {
-        lp_footlink "GitHub" { href = "https://github.com/Configweave/wscript" }
-        lp_footlink "Issues" { href = "https://github.com/Configweave/wscript/issues" }
+        lp_footlink "GitHub" { href = "https://github.com/Configweave/jarrah" }
+        lp_footlink "Issues" { href = "https://github.com/Configweave/jarrah/issues" }
       }
     }
   }
