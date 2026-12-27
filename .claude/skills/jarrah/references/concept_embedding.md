@@ -130,6 +130,30 @@ m.fn_(
 
 Scripts see `fn retry(fn(int) -> bool, int) -> bool` — a mis-typed closure is a **compile-time** error like any other host signature misuse. Faults inside the callback arrive as a `HostError` carrying the callback's stack trace (propagate for one coherent trace, or match and recover); callback instructions draw fuel from the same tank; host→script re-entries nest at most `REENTRY_DEPTH_LIMIT` (32) deep, counted together with the closures and trait impls that builtins call, so mutual recursion faults trappably instead of overflowing the native stack.
 
+## Refilling fuel after a host call
+
+A fuel budget stops a script that spins, but it also stops a script that runs for hours and does its work through host calls. The optional hook `VmConfig::refuel` turns the budget into a limit on the work between two host calls:
+
+```rust
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use jarrah::{Vm, VmConfig};
+
+let stop = Arc::new(AtomicBool::new(false));   // the host keeps a clone to end the run
+
+let mut vm = Vm::with_config(&ctx, VmConfig {
+    fuel: Some(1_000_000),
+    // Asked each time a host function returns: fill the tank again?
+    refuel: Some(Box::new(move || !stop.load(Ordering::Relaxed))),
+    ..VmConfig::default()
+});
+```
+
+On `true` the tank goes back to the amount that it was last set to, by `VmConfig::fuel` or `vm.set_fuel`. On `false` nothing changes. The refill also counts for the runs around the host call, for example when a `map` callback or a callback of another host function made it. The VM asks after each host function, also when it returned an error. It does not ask after a builtin (`map`, `str`, `print`), and it does not ask while the `Vm` has no fuel limit. The functions of the standard library modules (`math`, `time` and the others) are host functions, so they ask the hook too.
+
+**A hook that always gives `true` removes the limit on the whole run.** A script that calls a host function in an endless loop then never runs out of fuel. Give `false` when the run must end, or panic in the hook to end it at once: the panic goes through to the caller of the `Vm`, as a panic in a host function does.
+
 ## Examples
 
 ### Embedding — register a module and call a script function
