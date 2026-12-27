@@ -49,7 +49,7 @@ the skill (delete `.claude/skills/wscript` first — stale files aren't wiped).
   release jobs are the exception and inline their steps — they have no local
   counterpart to drift from.
 - Regenerate the stdlib interface after changing registrations:
-  `JARRAH_REGEN_WSCRIPTI=1 cargo test -p jarrah-cli --test wscripti_gen`.
+  `JARRAH_REGEN_JRHI=1 cargo test -p jarrah-cli --test jrhi_gen`.
 - Regenerate the fuel table after adding a corpus script or changing what
   execution costs: `just fuel-regen`. Fuel is observable behaviour — a moved
   number in `tests/fuel.snap` is a behavioural diff to review, not noise.

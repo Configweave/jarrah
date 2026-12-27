@@ -135,7 +135,7 @@ impl Module {
     /// `m.fn_named("atan2", ["y", "x"], |y: f64, x: f64| y.atan2(x))`.
     ///
     /// The names travel with the closure they name; they reach the
-    /// `.wscripti` interface and editor hover, where positional `a0`/`a1`
+    /// `.jrhi` interface and editor hover, where positional `a0`/`a1`
     /// placeholders would otherwise leave `atan2(y, x)` indistinguishable
     /// from `atan2(x, y)`. The count must match the closure's arity.
     pub fn fn_named<M: 'static, F: HostFunction<M>>(

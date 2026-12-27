@@ -3,7 +3,7 @@
 // expect: entry: 111
 // expect: other: 222
 
-use "./modules/other.wscript" as other
+use "./modules/other.jrh" as other
 
 fn shared() -> int { 111 }
 

@@ -63,10 +63,10 @@ release-stamp version: require-cargo
 
 # ----------------------------------------------------------------- test
 
-# Regenerate jarrah-std/wscripti/std.wscripti after changing stdlib registrations
+# Regenerate jarrah-std/jrhi/std.jrhi after changing stdlib registrations
 [group('test')]
-wscripti-regen:
-	JARRAH_REGEN_WSCRIPTI=1 cargo test -p jarrah-cli --test wscripti_gen
+jrhi-regen:
+	JARRAH_REGEN_JRHI=1 cargo test -p jarrah-cli --test jrhi_gen
 
 # Regenerate committed diagnostic/parser snapshots, then review with `git diff`
 [group('test')]

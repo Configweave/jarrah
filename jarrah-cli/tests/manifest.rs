@@ -1,7 +1,7 @@
-//! `wscript.toml` handling — 105 lines that had no tests and no fixture
+//! `jarrah.toml` handling — 105 lines that had no tests and no fixture
 //! anywhere in the repo before the crate gained a lib target.
 //!
-//! The fixture under `tests/fixtures/project/` is the first `wscript.toml`
+//! The fixture under `tests/fixtures/project/` is the first `jarrah.toml`
 //! this repo has ever had, so it is also what exercises `Mode::Check`'s
 //! disjoint registry (ADR-0002) and the `src_roots` path the LSP was
 //! silently dropping.
@@ -18,9 +18,9 @@ fn fixture(rel: &str) -> PathBuf {
 
 #[test]
 fn finds_the_manifest_beside_the_entry_file() {
-    let m = manifest::find(&fixture("main.wscript")).expect("manifest found");
+    let m = manifest::find(&fixture("main.jrh")).expect("manifest found");
     assert_eq!(m.interfaces.len(), 1);
-    assert!(m.interfaces[0].ends_with("api.wscripti"));
+    assert!(m.interfaces[0].ends_with("api.jrhi"));
     assert_eq!(m.src_roots.len(), 1);
     assert!(m.src_roots[0].ends_with("scripts"));
 }
@@ -29,13 +29,13 @@ fn finds_the_manifest_beside_the_entry_file() {
 /// must still find the project's manifest.
 #[test]
 fn walks_up_from_a_nested_file() {
-    let m = manifest::find(&fixture("nested/deep/inner.wscript")).expect("manifest found");
+    let m = manifest::find(&fixture("nested/deep/inner.jrh")).expect("manifest found");
     assert_eq!(m.interfaces.len(), 1);
 }
 
 #[test]
 fn paths_resolve_relative_to_the_manifest_not_the_entry() {
-    let m = manifest::find(&fixture("nested/deep/inner.wscript")).expect("manifest found");
+    let m = manifest::find(&fixture("nested/deep/inner.jrh")).expect("manifest found");
     assert!(
         m.interfaces[0].is_file(),
         "interface path {} should resolve to a real file",
@@ -46,13 +46,13 @@ fn paths_resolve_relative_to_the_manifest_not_the_entry() {
 
 #[test]
 fn no_manifest_above_a_temp_dir() {
-    // `/` is guaranteed to have no wscript.toml above it.
+    // `/` is guaranteed to have no jarrah.toml above it.
     assert!(manifest::find(Path::new("/")).is_none());
 }
 
 #[test]
 fn interfaces_register_host_functions() {
-    let m = manifest::find(&fixture("main.wscript")).expect("manifest found");
+    let m = manifest::find(&fixture("main.jrh")).expect("manifest found");
     let mut reg = jarrah::Registry::new();
     let before = reg.modules().len();
     let indexes = manifest::load_interfaces(&m, &mut reg);
@@ -74,12 +74,12 @@ fn interfaces_register_host_functions() {
 /// interface — with the CLI's stdlib deliberately absent (ADR-0002).
 #[test]
 fn check_resolves_against_the_interface() {
-    let path = fixture("main.wscript");
+    let path = fixture("main.jrh");
     let code = jarrah_cli::cmd_check(&path.to_string_lossy());
     assert_eq!(
         format!("{code:?}"),
         format!("{:?}", std::process::ExitCode::SUCCESS),
-        "main.wscript should typecheck against api.wscripti + src_roots"
+        "main.jrh should typecheck against api.jrhi + src_roots"
     );
 }
 
@@ -88,7 +88,7 @@ fn check_resolves_against_the_interface() {
 use manifest::{Mode, project_for};
 
 fn analyze(mode: Mode) -> jarrah::Analysis {
-    let path = fixture("main.wscript");
+    let path = fixture("main.jrh");
     let source = std::fs::read_to_string(&path).expect("fixture readable");
     project_for(&path, mode)
         .session
@@ -120,15 +120,15 @@ fn both_modes_resolve_src_roots_imports() {
     ] {
         let a = analyze(mode);
         // `use host` is a check-mode-only module (it comes from the
-        // .wscripti), so run mode legitimately cannot find it — but
+        // .jrhi), so run mode legitimately cannot find it — but
         // `helper` is a script file, and both modes must reach it.
         assert!(
             !errors(&a).iter().any(|e| e.contains("`helper`")),
             "`use helper` must resolve through src_roots: {:?}",
             errors(&a)
         );
-        assert_eq!(a.sources.len(), 2, "entry plus scripts/helper.wscript");
-        assert!(a.sources[1].0.ends_with("helper.wscript"));
+        assert_eq!(a.sources.len(), 2, "entry plus scripts/helper.jrh");
+        assert!(a.sources[1].0.ends_with("helper.jrh"));
     }
 }
 
@@ -139,7 +139,7 @@ fn both_modes_resolve_src_roots_imports() {
 /// diverge, because only one of them carried `src_roots` forward.
 #[test]
 fn the_editor_and_the_cli_agree() {
-    let entry = fixture("main.wscript");
+    let entry = fixture("main.jrh");
     let entry_str = entry.to_string_lossy().into_owned();
     let source = std::fs::read_to_string(&entry).expect("fixture readable");
 
@@ -158,7 +158,7 @@ fn the_editor_and_the_cli_agree() {
 }
 
 /// The entry file typechecks completely in check mode: imports from
-/// `src_roots`, host calls from the `.wscripti`.
+/// `src_roots`, host calls from the `.jrhi`.
 #[test]
 fn check_mode_typechecks_the_fixture() {
     assert!(errors(&analyze(Mode::Check)).is_empty());
@@ -169,7 +169,7 @@ fn check_mode_typechecks_the_fixture() {
 /// cannot shadow the embedder's.
 #[test]
 fn check_mode_registry_is_the_declared_host_only() {
-    let project = project_for(&fixture("main.wscript"), Mode::Check);
+    let project = project_for(&fixture("main.jrh"), Mode::Check);
     let names: Vec<&str> = project
         .session
         .registry()
@@ -177,7 +177,7 @@ fn check_mode_registry_is_the_declared_host_only() {
         .iter()
         .map(|m| m.name.as_str())
         .collect();
-    assert_eq!(names, ["host"], "only the .wscripti module is registered");
+    assert_eq!(names, ["host"], "only the .jrhi module is registered");
     assert_eq!(project.interfaces.len(), 1, "indexed for goto-definition");
 }
 
@@ -186,7 +186,7 @@ fn check_mode_registry_is_the_declared_host_only() {
 #[test]
 fn run_mode_registry_is_the_stdlib() {
     let project = project_for(
-        &fixture("main.wscript"),
+        &fixture("main.jrh"),
         Mode::Run {
             script_args: vec![],
         },
@@ -201,16 +201,16 @@ fn run_mode_registry_is_the_stdlib() {
     assert!(names.contains(&"fs"), "stdlib registered: {names:?}");
     assert!(
         !names.contains(&"host"),
-        "the .wscripti host is not a run-time module: {names:?}"
+        "the .jrhi host is not a run-time module: {names:?}"
     );
     assert!(project.interfaces.is_empty());
 }
 
 /// Outside a project both modes fall back to the stdlib — a bare
-/// `jarrah run foo.wscript` still works.
+/// `jarrah run foo.jrh` still works.
 #[test]
 fn without_a_manifest_check_falls_back_to_the_stdlib() {
-    let project = project_for(Path::new("/nonexistent/foo.wscript"), Mode::Check);
+    let project = project_for(Path::new("/nonexistent/foo.jrh"), Mode::Check);
     assert!(
         project
             .session
@@ -222,7 +222,7 @@ fn without_a_manifest_check_falls_back_to_the_stdlib() {
     assert!(project.interfaces.is_empty());
 }
 
-/// An entry path with no directory part (`<repl>`, or `jarrah run x.wscript`
+/// An entry path with no directory part (`<repl>`, or `jarrah run x.jrh`
 /// from beside the file) means the working directory, which for this test is
 /// the crate's.
 #[test]
@@ -230,9 +230,9 @@ fn a_bare_entry_path_imports_below_the_working_directory() {
     let session = jarrah::Session::builder().build();
     let analyze = |path: &str| session.analyze("<repl>", &format!("use \"{path}\" as x"));
 
-    let inside = analyze("./tests/fixtures/project/scripts/helper.wscript");
+    let inside = analyze("./tests/fixtures/project/scripts/helper.jrh");
     assert_eq!(inside.sources.len(), 2, "{:?}", errors(&inside));
 
-    let outside = analyze("../tests/scripts/modules/noop.wscript");
+    let outside = analyze("../tests/scripts/modules/noop.jrh");
     assert_eq!(outside.sources.len(), 1, "outside the working directory");
 }

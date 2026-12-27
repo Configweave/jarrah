@@ -16,7 +16,7 @@ use std::sync::Mutex;
 use jarrah::Session;
 use jarrah::core::registry::{HostKind, HostRef};
 use jarrah_compiler::check::{CompletionKind, render_sig};
-use jarrah_compiler::wscripti::WscriptiIndex;
+use jarrah_compiler::jrhi::JrhiIndex;
 use tower_lsp_server::jsonrpc::Result as LspResult;
 use tower_lsp_server::ls_types::*;
 use tower_lsp_server::{Client, LanguageServer, LspService, Server};
@@ -113,7 +113,7 @@ fn span_to_range(text: &str, span: jarrah::Span) -> Range {
 
 impl LanguageServer for Backend {
     async fn initialize(&self, params: InitializeParams) -> LspResult<InitializeResult> {
-        // Load wscript.toml interfaces from the workspace root (PRD §9.1).
+        // Load jarrah.toml interfaces from the workspace root (PRD §9.1).
         #[allow(deprecated)]
         let root = params
             .root_uri
@@ -152,7 +152,24 @@ impl LanguageServer for Backend {
         })
     }
 
-    async fn initialized(&self, _: InitializedParams) {}
+    /// The manifest and the interface files are not opened as scripts, so
+    /// their old names are reported here, each on its own file.
+    async fn initialized(&self, _: InitializedParams) {
+        let old_names = self.state.lock().unwrap().project.old_names.clone();
+        for old in old_names {
+            let Some(uri) = Uri::from_file_path(&old.path) else {
+                continue;
+            };
+            let diag = Diagnostic {
+                severity: Some(DiagnosticSeverity::WARNING),
+                code: Some(NumberOrString::String("W0003".into())),
+                source: Some("jarrah".into()),
+                message: old.message,
+                ..Diagnostic::default()
+            };
+            self.client.publish_diagnostics(uri, vec![diag], None).await;
+        }
+    }
 
     async fn shutdown(&self) -> LspResult<()> {
         Ok(())
@@ -251,7 +268,7 @@ impl LanguageServer for Backend {
     ) -> LspResult<Option<GotoDefinitionResponse>> {
         let uri = params.text_document_position_params.text_document.uri;
         let pos = params.text_document_position_params.position;
-        let (text, session, wscripti) = {
+        let (text, session, jrhi) = {
             let state = self.state.lock().unwrap();
             let Some(text) = state.docs.get(&uri).cloned() else {
                 return Ok(None);
@@ -282,10 +299,10 @@ impl LanguageServer for Backend {
                 range: span_to_range(source, local),
             })));
         }
-        // Host symbols jump to the .wscripti entry (PRD §9 feature 3).
+        // Host symbols jump to the .jrhi entry (PRD §9 feature 3).
         let target = symbol
             .host
-            .and_then(|host| lookup_wscripti(&wscripti, |i| wscripti_span(&host, i)));
+            .and_then(|host| lookup_jrhi(&jrhi, |i| jrhi_span(&host, i)));
         if let Some((path, span)) = target
             && let Ok(file_text) = std::fs::read_to_string(&path)
             && let Some(file_uri) = Uri::from_file_path(&path)
@@ -387,11 +404,11 @@ fn completion_item_kind(kind: CompletionKind) -> CompletionItemKind {
     }
 }
 
-/// Where the `.wscripti` interface declares a host registration. The
+/// Where the `.jrhi` interface declares a host registration. The
 /// interface keeps two indexes because a registration is addressed two
 /// ways, and [`HostKind`] is the same distinction — one match, so they
 /// cannot disagree about which is which.
-fn wscripti_span(host: &HostRef, index: &WscriptiIndex) -> Option<jarrah::Span> {
+fn jrhi_span(host: &HostRef, index: &JrhiIndex) -> Option<jarrah::Span> {
     let declarations = match host.kind {
         HostKind::Fn => &index.module_items,
         HostKind::Method => &index.methods,
@@ -401,9 +418,9 @@ fn wscripti_span(host: &HostRef, index: &WscriptiIndex) -> Option<jarrah::Span> 
         .copied()
 }
 
-fn lookup_wscripti<F>(indexes: &[(PathBuf, WscriptiIndex)], f: F) -> Option<(PathBuf, jarrah::Span)>
+fn lookup_jrhi<F>(indexes: &[(PathBuf, JrhiIndex)], f: F) -> Option<(PathBuf, jarrah::Span)>
 where
-    F: Fn(&WscriptiIndex) -> Option<jarrah::Span>,
+    F: Fn(&JrhiIndex) -> Option<jarrah::Span>,
 {
     for (path, index) in indexes {
         if let Some(span) = f(index) {

@@ -4,15 +4,17 @@
 pub mod ast;
 pub mod check;
 pub mod emit;
+pub mod jrhi;
 pub mod lexer;
 pub mod parser;
 pub mod token;
-pub mod wscripti;
 
 use jarrah_core::bytecode::CompiledUnit;
 use jarrah_core::diag::{Diagnostic, Severity};
+use jarrah_core::file_names;
 use jarrah_core::registry::Registry;
 use jarrah_core::source_map::{SourceFileInfo, SourceMap};
+use jarrah_core::span::Span;
 
 pub use parser::{ParseOutput, parse, parse_file};
 
@@ -40,7 +42,7 @@ pub enum ImportSpec<'a> {
     /// `use helpers` (bare name; only consulted when no registered host
     /// module has the name).
     Name(&'a str),
-    /// `use "./helpers.wscript"` (explicit path, relative to the
+    /// `use "./helpers.jrh"` (explicit path, relative to the
     /// importing file).
     Path(&'a str),
 }
@@ -71,6 +73,15 @@ pub trait SourceResolver: Sync {
     ) -> Result<ResolvedSource, String> {
         let _ = entry;
         self.resolve(from, spec)
+    }
+
+    /// The file with the old name that `use name` passed over because `used`,
+    /// the [`path`](ResolvedSource::path) of the result, is beside it. The
+    /// compiler warns about the two. Forward it in a resolver that wraps
+    /// another one. The default knows of none.
+    fn old_name_beside(&self, entry: &str, used: &str) -> Option<String> {
+        let _ = (entry, used);
+        None
     }
 }
 
@@ -131,9 +142,12 @@ fn load_imports(
     registry: &Registry,
 ) {
     let entry = files[0].display.clone();
+    if let Some(message) = file_names::old_name_warning(&entry) {
+        diags.push(Diagnostic::warning("W0003", Span::new(0, 0), message));
+    }
     let mut i = 0;
     while i < files.len() {
-        let imports: Vec<(String, Option<String>, jarrah_core::Span)> = files[i]
+        let imports: Vec<(String, Option<String>, Span)> = files[i]
             .parse
             .file
             .items
@@ -197,6 +211,18 @@ fn load_imports(
                 );
                 continue;
             }
+            // One warning for each file: a file comes here once, but the
+            // entry file has its warning already and can be imported too.
+            let old_name = match file_names::old_name_warning(&resolved.path) {
+                Some(_) if is_entry(resolver, &entry, &resolved) => None,
+                None if !is_path => resolver
+                    .old_name_beside(&entry, &resolved.path)
+                    .map(|old| file_names::both_names_warning(&resolved.path, &old)),
+                message => message,
+            };
+            if let Some(message) = old_name {
+                diags.push(Diagnostic::warning("W0003", span, message));
+            }
             let parse = parse_file(&resolved.src, *base, next_id);
             *base += resolved.src.len() as u32 + 1;
             keys.insert(resolved.key, files.len());
@@ -211,6 +237,19 @@ fn load_imports(
     }
 }
 
+/// Whether an import led back to the entry file. The resolver answers it: only
+/// it knows when two paths are the same file.
+fn is_entry(resolver: &dyn SourceResolver, entry: &str, import: &ResolvedSource) -> bool {
+    let name = |path| std::path::Path::new(path).file_name();
+    let Some(file) = name(entry).and_then(|f| f.to_str()) else {
+        return false;
+    };
+    name(&import.path) == name(entry)
+        && resolver
+            .resolve_in(entry, entry, ImportSpec::Path(file))
+            .is_ok_and(|r| r.key == import.key)
+}
+
 /// One loaded file of a multi-file program.
 struct LoadedFile {
     module_name: String,
@@ -220,7 +259,7 @@ struct LoadedFile {
 }
 
 /// Compile a script that may import other script files (`use helpers` /
-/// `use "./sub/x.wscript" as x`). The whole import graph is compiled
+/// `use "./sub/x.jrh" as x`). The whole import graph is compiled
 /// into ONE merged unit: spans live in a global address space described
 /// by `unit.source_map`, and no call leaves the unit. Cycles between
 /// files are allowed (no top-level statements ⇒ no initialization

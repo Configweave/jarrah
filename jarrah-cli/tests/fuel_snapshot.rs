@@ -13,7 +13,7 @@
 //!
 //! Each case runs in-process against a large tank; its cost is
 //! `TANK - vm.fuel()`. The committed table is `tests/fuel.snap` and
-//! `just fuel-regen` rewrites it — the `std.wscripti` / diagnostic-snapshot
+//! `just fuel-regen` rewrites it — the `std.jrhi` / diagnostic-snapshot
 //! pattern this workspace already uses: a committed file, an environment
 //! variable to regenerate, a test that fails when the committed copy is
 //! stale, and no third-party dev-dependency.
@@ -55,7 +55,7 @@ fn corpus() -> Vec<PathBuf> {
         .unwrap_or_else(|e| panic!("cannot read {}: {e}", dir.display()))
         .filter_map(|e| e.ok())
         .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|x| x == "wscript"))
+        .filter(|p| p.extension().is_some_and(|x| x == "jrh"))
         .collect();
     assert!(!paths.is_empty(), "no scripts under {}", dir.display());
     paths.sort();

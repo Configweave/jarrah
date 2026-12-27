@@ -6,7 +6,7 @@
 //! asserts codes only, so a refactor that changes a message, a help line or a
 //! span is invisible to it. Regenerate with `just snap-regen`.
 //!
-//! A fixture is a `.wscript` file, optionally beside a `.wscripti` of the same
+//! A fixture is a `.jrh` file, optionally beside a `.jrhi` of the same
 //! stem: an interface file the host would have registered, loaded before the
 //! script compiles. That is the only way to reach the diagnostics about host
 //! modules — a script alone cannot make one exist.
@@ -109,10 +109,10 @@ fn diagnostics_of(fixture: &Path) -> Vec<Located> {
     let mut reg = Registry::new();
     let mut out = Vec::new();
 
-    let interface_path = fixture.with_extension("wscripti");
+    let interface_path = fixture.with_extension("jrhi");
     if let Ok(interface_src) = std::fs::read_to_string(&interface_path) {
         let src = Source::interface(&interface_src);
-        let (diags, _index) = jarrah_compiler::wscripti::load(&interface_src, &mut reg);
+        let (diags, _index) = jarrah_compiler::jrhi::load(&interface_src, &mut reg);
         out.extend(diags.into_iter().map(|diag| Located {
             src: src.clone(),
             diag,
@@ -141,7 +141,7 @@ fn corpus() -> &'static [(PathBuf, Vec<Located>)] {
     static CORPUS: OnceLock<Vec<(PathBuf, Vec<Located>)>> = OnceLock::new();
     CORPUS.get_or_init(|| {
         let root = Path::new("tests/fixtures/diags");
-        let fixtures = common::files(root, "wscript");
+        let fixtures = common::files(root, "jrh");
         assert!(
             !fixtures.is_empty(),
             "no fixtures under {} — did the directory move?",

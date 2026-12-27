@@ -16,6 +16,7 @@
 //! Known limitation (documented): a binding whose own type is a function or
 //! `dyn` type is not kept.
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -28,7 +29,7 @@ use crate::diag_render;
 use crate::manifest::Project;
 
 /// The entry path a repl line is compiled under. Imports resolve relative
-/// to it, so `use "./helpers.wscript"` means what it does in a shell.
+/// to it, so `use "./helpers.jrh"` means what it does in a shell.
 const ENTRY: &str = "<repl>";
 
 pub fn run(project: Project) -> ExitCode {
@@ -36,6 +37,7 @@ pub fn run(project: Project) -> ExitCode {
         "jarrah {} — type expressions or declarations; :help for commands",
         env!("CARGO_PKG_VERSION")
     );
+    crate::report_old_names(&project, &mut diag_render::Renderer::stderr());
     let Ok(mut editor) = DefaultEditor::new() else {
         eprintln!("error: cannot initialize the line editor");
         return ExitCode::FAILURE;
@@ -57,6 +59,7 @@ pub fn run(project: Project) -> ExitCode {
         items: String::new(),
         bindings: Vec::new(),
         defs,
+        old_names: HashSet::new(),
     };
     loop {
         let line = match read_input(&mut editor) {
@@ -201,6 +204,9 @@ struct Repl {
     /// Def table from the most recent successful compile — script-declared
     /// types live here (the registry alone only has host defs).
     defs: DefTable,
+    /// The warnings about old file names that were shown. Each line compiles
+    /// the `use` lines before it again, and one warning for a file is enough.
+    old_names: HashSet<String>,
 }
 
 impl Repl {
@@ -224,6 +230,18 @@ impl Repl {
 }
 
 impl Repl {
+    /// Render diagnostics, without a repeated warning about a file name.
+    fn report(
+        &mut self,
+        sources: &[(String, String)],
+        map: &jarrah::SourceMap,
+        diags: &[jarrah::Diagnostic],
+    ) {
+        let mut diags = diags.to_vec();
+        diags.retain(|d| d.code != "W0003" || self.old_names.insert(d.message.clone()));
+        diag_render::Renderer::stderr().render_multi(sources, map, &diags);
+    }
+
     fn handle(&mut self, input: &str) {
         if starts_item(input) {
             self.handle_item(input);
@@ -241,15 +259,11 @@ impl Repl {
         let probe = format!("{candidate}\nfn __probe() {{}}\n");
         match self.session.compile(ENTRY, &probe) {
             Ok(c) => {
-                diag_render::Renderer::stderr().render_multi(
-                    &c.sources,
-                    &c.unit.source_map,
-                    &c.warnings,
-                );
+                self.report(&c.sources, &c.unit.source_map, &c.warnings);
                 self.items = candidate;
             }
             Err(f) => {
-                diag_render::Renderer::stderr().render_multi(&f.sources, &f.source_map, &f.diags)
+                self.report(&f.sources, &f.source_map, &f.diags);
             }
         }
     }
@@ -280,11 +294,7 @@ impl Repl {
             all
         };
         if errors.iter().any(|d| d.severity == jarrah::Severity::Error) {
-            diag_render::Renderer::stderr().render_multi(
-                &analysis.sources,
-                &analysis.source_map,
-                &errors,
-            );
+            self.report(&analysis.sources, &analysis.source_map, &errors);
             return;
         }
 
@@ -363,16 +373,12 @@ impl Repl {
     fn execute(&mut self, src: &str, _expect: Option<&str>) -> Option<Value> {
         let compiled = match self.session.compile(ENTRY, src) {
             Ok(c) => {
-                diag_render::Renderer::stderr().render_multi(
-                    &c.sources,
-                    &c.unit.source_map,
-                    &c.warnings,
-                );
+                self.report(&c.sources, &c.unit.source_map, &c.warnings);
                 self.defs = c.unit.defs.clone();
                 c
             }
             Err(f) => {
-                diag_render::Renderer::stderr().render_multi(&f.sources, &f.source_map, &f.diags);
+                self.report(&f.sources, &f.source_map, &f.diags);
                 return None;
             }
         };

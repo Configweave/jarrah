@@ -108,7 +108,7 @@ fn lsp_four_features() {
     lsp.notify(
         "textDocument/didOpen",
         &format!(
-            r#"{{"textDocument":{{"uri":"file:///test.wscript","languageId":"jarrah","version":1,"text":{doc_json}}}}}"#
+            r#"{{"textDocument":{{"uri":"file:///test.jrh","languageId":"jarrah","version":1,"text":{doc_json}}}}}"#
         ),
     );
     let diags = lsp.read_until("publishDiagnostics");
@@ -117,7 +117,7 @@ fn lsp_four_features() {
     // 2. Hover over `total` in println(total) — line 6, col 12.
     let id = lsp.request(
         "textDocument/hover",
-        r#"{"textDocument":{"uri":"file:///test.wscript"},"position":{"line":6,"character":13}}"#,
+        r#"{"textDocument":{"uri":"file:///test.jrh"},"position":{"line":6,"character":13}}"#,
     );
     let hover = lsp.read_until(&format!("\"id\":{id}"));
     assert!(hover.contains("int"), "hover: {hover}");
@@ -125,7 +125,7 @@ fn lsp_four_features() {
     // 3. Goto-definition on the `add` callee — line 5, col 16.
     let id = lsp.request(
         "textDocument/definition",
-        r#"{"textDocument":{"uri":"file:///test.wscript"},"position":{"line":5,"character":17}}"#,
+        r#"{"textDocument":{"uri":"file:///test.jrh"},"position":{"line":5,"character":17}}"#,
     );
     let def = lsp.read_until(&format!("\"id\":{id}"));
     assert!(
@@ -136,7 +136,7 @@ fn lsp_four_features() {
     // 4. Completions after `total.` …on a fresh doc state.
     let id = lsp.request(
         "textDocument/completion",
-        r#"{"textDocument":{"uri":"file:///test.wscript"},"position":{"line":6,"character":4}}"#,
+        r#"{"textDocument":{"uri":"file:///test.jrh"},"position":{"line":6,"character":4}}"#,
     );
     let completions = lsp.read_until(&format!("\"id\":{id}"));
     assert!(
@@ -164,7 +164,7 @@ fn lsp_hover_shows_declared_host_parameter_names() {
     lsp.notify(
         "textDocument/didOpen",
         &format!(
-            r#"{{"textDocument":{{"uri":"file:///hover.wscript","languageId":"jarrah","version":1,"text":{}}}}}"#,
+            r#"{{"textDocument":{{"uri":"file:///hover.jrh","languageId":"jarrah","version":1,"text":{}}}}}"#,
             serde_jsonish(doc)
         ),
     );
@@ -173,7 +173,7 @@ fn lsp_hover_shows_declared_host_parameter_names() {
     // On the `atan2` callee — line 2, character 12.
     let id = lsp.request(
         "textDocument/hover",
-        r#"{"textDocument":{"uri":"file:///hover.wscript"},"position":{"line":2,"character":12}}"#,
+        r#"{"textDocument":{"uri":"file:///hover.jrh"},"position":{"line":2,"character":12}}"#,
     );
     let hover = lsp.read_until(&format!("\"id\":{id}"));
     assert!(
@@ -186,7 +186,7 @@ fn lsp_hover_shows_declared_host_parameter_names() {
     lsp.notify(
         "textDocument/didOpen",
         &format!(
-            r#"{{"textDocument":{{"uri":"file:///method.wscript","languageId":"jarrah","version":1,"text":{}}}}}"#,
+            r#"{{"textDocument":{{"uri":"file:///method.jrh","languageId":"jarrah","version":1,"text":{}}}}}"#,
             serde_jsonish(doc)
         ),
     );
@@ -194,7 +194,7 @@ fn lsp_hover_shows_declared_host_parameter_names() {
     // On the `get` callee — line 3, character 17.
     let id = lsp.request(
         "textDocument/hover",
-        r#"{"textDocument":{"uri":"file:///method.wscript"},"position":{"line":3,"character":17}}"#,
+        r#"{"textDocument":{"uri":"file:///method.jrh"},"position":{"line":3,"character":17}}"#,
     );
     let hover = lsp.read_until(&format!("\"id\":{id}"));
     assert!(
@@ -206,7 +206,7 @@ fn lsp_hover_shows_declared_host_parameter_names() {
     // call, so hovering it says what `v` is and nothing about `get`.
     let id = lsp.request(
         "textDocument/hover",
-        r#"{"textDocument":{"uri":"file:///method.wscript"},"position":{"line":3,"character":14}}"#,
+        r#"{"textDocument":{"uri":"file:///method.jrh"},"position":{"line":3,"character":14}}"#,
     );
     let hover = lsp.read_until(&format!("\"id\":{id}"));
     assert!(
@@ -248,7 +248,7 @@ fn lsp_survives_a_deeply_chained_document() {
     lsp.notify(
         "textDocument/didOpen",
         &format!(
-            r#"{{"textDocument":{{"uri":"file:///deep.wscript","languageId":"jarrah","version":1,"text":{}}}}}"#,
+            r#"{{"textDocument":{{"uri":"file:///deep.jrh","languageId":"jarrah","version":1,"text":{}}}}}"#,
             serde_jsonish(&doc)
         ),
     );
@@ -261,7 +261,7 @@ fn lsp_survives_a_deeply_chained_document() {
     // …and the server is still answering afterwards.
     let id = lsp.request(
         "textDocument/hover",
-        r#"{"textDocument":{"uri":"file:///deep.wscript"},"position":{"line":1,"character":8}}"#,
+        r#"{"textDocument":{"uri":"file:///deep.jrh"},"position":{"line":1,"character":8}}"#,
     );
     let hover = lsp.read_until(&format!("\"id\":{id}"));
     assert!(hover.contains("int"), "hover: {hover}");
@@ -283,7 +283,7 @@ fn lsp_hover_on_a_chain_reports_one_call() {
     lsp.notify(
         "textDocument/didOpen",
         &format!(
-            r#"{{"textDocument":{{"uri":"file:///chain.wscript","languageId":"jarrah","version":1,"text":{}}}}}"#,
+            r#"{{"textDocument":{{"uri":"file:///chain.jrh","languageId":"jarrah","version":1,"text":{}}}}}"#,
             serde_jsonish(doc)
         ),
     );
@@ -292,7 +292,7 @@ fn lsp_hover_on_a_chain_reports_one_call() {
     // On `json`, the head of the chain — line 2, character 13.
     let id = lsp.request(
         "textDocument/hover",
-        r#"{"textDocument":{"uri":"file:///chain.wscript"},"position":{"line":2,"character":13}}"#,
+        r#"{"textDocument":{"uri":"file:///chain.jrh"},"position":{"line":2,"character":13}}"#,
     );
     let hover = lsp.read_until(&format!("\"id\":{id}"));
     assert!(
@@ -319,7 +319,7 @@ fn lsp_method_completions() {
     lsp.notify(
         "textDocument/didOpen",
         &format!(
-            r#"{{"textDocument":{{"uri":"file:///m.wscript","languageId":"jarrah","version":1,"text":{}}}}}"#,
+            r#"{{"textDocument":{{"uri":"file:///m.jrh","languageId":"jarrah","version":1,"text":{}}}}}"#,
             serde_jsonish(doc)
         ),
     );
@@ -328,7 +328,7 @@ fn lsp_method_completions() {
     // Cursor right after `name.` (line 2, character 9).
     let id = lsp.request(
         "textDocument/completion",
-        r#"{"textDocument":{"uri":"file:///m.wscript"},"position":{"line":2,"character":9}}"#,
+        r#"{"textDocument":{"uri":"file:///m.jrh"},"position":{"line":2,"character":9}}"#,
     );
     let completions = lsp.read_until(&format!("\"id\":{id}"));
     assert!(
@@ -374,7 +374,7 @@ fn lsp_completes_every_builtin_method_the_checker_knows() {
     ];
 
     for (i, (doc, recv, line, character)) in cases.into_iter().enumerate() {
-        let uri = format!("file:///builtin{i}.wscript");
+        let uri = format!("file:///builtin{i}.jrh");
         lsp.notify(
             "textDocument/didOpen",
             &format!(
@@ -407,16 +407,16 @@ fn lsp_completes_every_builtin_method_the_checker_knows() {
 
 /// The editor must resolve the same imports `jarrah check` does.
 ///
-/// Opened against the fixture project's `wscript.toml`, `main.wscript`
+/// Opened against the fixture project's `jarrah.toml`, `main.jrh`
 /// imports a script from `src_roots` and calls a host function declared
-/// in an `.wscripti`. Before #13 the server loaded the interfaces but
+/// in a `.jrhi`. Before #13 the server loaded the interfaces but
 /// built its import resolver with no source roots, so this document lit
 /// up with `E0200 unknown module `helper`` in the editor while
 /// `jarrah check` on the very same file exited 0.
 #[test]
 fn lsp_honors_the_manifest_src_roots() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/project");
-    let entry = root.join("main.wscript");
+    let entry = root.join("main.jrh");
     let text = std::fs::read_to_string(&entry).expect("fixture readable");
     let root_uri = format!("file://{}", root.display());
     let entry_uri = format!("file://{}", entry.display());
@@ -446,7 +446,7 @@ fn lsp_honors_the_manifest_src_roots() {
         "the fixture is clean in the editor, as it is in `jarrah check`: {diags}"
     );
 
-    // helper::double(21) points to the signature in scripts/helper.wscript.
+    // helper::double(21) points to the signature in scripts/helper.jrh.
     let position = r#""position":{"line":5,"character":14}"#;
     let id = lsp.request(
         "textDocument/definition",
@@ -454,10 +454,64 @@ fn lsp_honors_the_manifest_src_roots() {
     );
     let def = lsp.read_until(&format!("\"id\":{id}"));
     assert!(
-        def.contains(&format!("{root_uri}/scripts/helper.wscript"))
+        def.contains(&format!("{root_uri}/scripts/helper.jrh"))
             && def.contains(r#""start":{"character":0,"line":0}"#)
             && def.contains(r#""end":{"character":24,"line":0}"#),
-        "expected the definition of double in helper.wscript: {def}"
+        "expected the definition of double in helper.jrh: {def}"
+    );
+
+    lsp.request("shutdown", "null");
+    lsp.notify("exit", "null");
+}
+
+/// The next diagnostics are for `file`: one warning for each of these new
+/// names, and nothing else.
+fn expect_warnings(lsp: &mut Lsp, file: &str, new_names: &[&str]) {
+    let message = lsp.read_until("publishDiagnostics");
+    assert!(message.contains(&format!("/{file}\"")), "{message}");
+    for severity in [r#""severity":"#, r#""severity":2"#] {
+        let count = message.matches(severity).count();
+        assert_eq!(count, new_names.len(), "{message}");
+    }
+    for name in new_names {
+        assert!(message.contains(&format!("/{name}`")), "{message}");
+    }
+}
+
+/// The same project with the file names of wscript works too, with one warning
+/// for each file: the manifest and the interface when the server starts, the
+/// scripts when a document is opened.
+#[test]
+fn lsp_warns_about_old_file_names() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/old-names");
+    let entry = root.join("main.wscript");
+    let text = std::fs::read_to_string(&entry).expect("fixture readable");
+    let entry_uri = format!("file://{}", entry.display());
+
+    let mut lsp = Lsp::start();
+    let id = lsp.request(
+        "initialize",
+        &format!(
+            r#"{{"capabilities":{{}},"rootUri":"file://{}"}}"#,
+            root.display()
+        ),
+    );
+    lsp.read_until(&format!("\"id\":{id}"));
+    lsp.notify("initialized", "{}");
+    expect_warnings(&mut lsp, "wscript.toml", &["jarrah.toml"]);
+    expect_warnings(&mut lsp, "api.wscripti", &["api.jrhi"]);
+
+    lsp.notify(
+        "textDocument/didOpen",
+        &format!(
+            r#"{{"textDocument":{{"uri":"{entry_uri}","languageId":"jarrah","version":1,"text":{}}}}}"#,
+            serde_jsonish(&text)
+        ),
+    );
+    expect_warnings(
+        &mut lsp,
+        "main.wscript",
+        &["main.jrh", "scripts/helper.jrh"],
     );
 
     lsp.request("shutdown", "null");
@@ -479,7 +533,7 @@ fn lsp_completes_module_members_after_colon_colon() {
         ("use math::\n", 0, 10),
     ];
     for (i, (doc, line, character)) in cases.into_iter().enumerate() {
-        let uri = format!("file:///qualified{i}.wscript");
+        let uri = format!("file:///qualified{i}.jrh");
         lsp.notify(
             "textDocument/didOpen",
             &format!(
@@ -510,7 +564,7 @@ fn lsp_completes_module_members_after_colon_colon() {
     lsp.notify("exit", "null");
 }
 
-/// A host symbol declared only in a `.wscripti` still resolves: hover
+/// A host symbol declared only in a `.jrhi` still resolves: hover
 /// names it and goto-definition jumps to the interface (PRD §9 feature 3).
 ///
 /// This is the second registration path — the interface loader, not
@@ -519,7 +573,7 @@ fn lsp_completes_module_members_after_colon_colon() {
 #[test]
 fn lsp_resolves_a_host_symbol_declared_in_an_interface() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/project");
-    let entry = root.join("main.wscript");
+    let entry = root.join("main.jrh");
     let text = std::fs::read_to_string(&entry).expect("fixture readable");
     let root_uri = format!("file://{}", root.display());
     let entry_uri = format!("file://{}", entry.display());
@@ -560,7 +614,7 @@ fn lsp_resolves_a_host_symbol_declared_in_an_interface() {
     );
     let def = lsp.read_until(&format!("\"id\":{id}"));
     assert!(
-        def.contains("api.wscripti") && def.contains(r#""line":1"#),
+        def.contains("api.jrhi") && def.contains(r#""line":1"#),
         "definition should land on the interface's `fn greet`: {def}"
     );
 
