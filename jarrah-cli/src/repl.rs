@@ -16,6 +16,7 @@
 //! Known limitation (documented): a binding whose own type is a function or
 //! `dyn` type is not kept.
 
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 use rustyline::DefaultEditor;
@@ -41,7 +42,9 @@ pub fn run(project: Project) -> ExitCode {
     };
     let history = history_path();
     if let Some(path) = &history {
-        let _ = editor.load_history(path); // absent on first run — fine
+        let old = if path.exists() { None } else { old_history_path() };
+        // absent on first run — fine
+        let _ = editor.load_history(old.as_ref().unwrap_or(path));
     }
     let defs = project.session.registry().defs.clone();
     let mut repl = Repl {
@@ -104,22 +107,33 @@ pub fn run(project: Project) -> ExitCode {
 }
 
 /// Where REPL history lives: `$JARRAH_HISTORY` override, else
-/// `$XDG_STATE_HOME/jarrah/history`, else `~/.local/state/jarrah/history`,
-/// else `~/.jarrah_history`. `None` when no home directory is resolvable.
-fn history_path() -> Option<std::path::PathBuf> {
-    if let Ok(p) = std::env::var("JARRAH_HISTORY")
-        && !p.is_empty()
-    {
-        return Some(p.into());
+/// `$XDG_STATE_HOME/jarrah/history`, else `~/.local/state/jarrah/history`.
+/// `None` when no home directory is resolvable.
+fn history_path() -> Option<PathBuf> {
+    env_path("JARRAH_HISTORY").or_else(|| Some(state_dir()?.join("jarrah/history")))
+}
+
+/// Where the history was while the program was called `wscript`. It is read
+/// when the new file does not exist yet, and never written or deleted. A
+/// `$JARRAH_HISTORY` file is the choice of the user, so nothing is brought
+/// into it.
+fn old_history_path() -> Option<PathBuf> {
+    if env_path("JARRAH_HISTORY").is_some() {
+        return None;
     }
-    if let Ok(state) = std::env::var("XDG_STATE_HOME")
-        && !state.is_empty()
-    {
-        return Some(std::path::Path::new(&state).join("jarrah/history"));
-    }
-    let home = std::env::var("HOME").ok().filter(|h| !h.is_empty())?;
-    let home = std::path::Path::new(&home);
-    Some(home.join(".local/state/jarrah/history"))
+    env_path("WSCRIPT_HISTORY").or_else(|| Some(state_dir()?.join("wscript/history")))
+}
+
+fn state_dir() -> Option<PathBuf> {
+    env_path("XDG_STATE_HOME").or_else(|| Some(env_path("HOME")?.join(".local/state")))
+}
+
+/// The path in an environment variable. Empty counts as not set.
+fn env_path(name: &str) -> Option<PathBuf> {
+    std::env::var(name)
+        .ok()
+        .filter(|p| !p.is_empty())
+        .map(PathBuf::from)
 }
 
 /// Read one logical input, continuing across lines while delimiters are
