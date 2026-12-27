@@ -1,0 +1,8 @@
+type Vm = Machine
+fn after() -> int
+  expr
+    int 1  @4:21-4:22 #1
+
+--- diagnostics ---
+E0102  2:1-2:5
+  expected an item, found `type`

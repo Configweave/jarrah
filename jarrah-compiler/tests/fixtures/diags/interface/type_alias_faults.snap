@@ -1,0 +1,32 @@
+E0271  interface 2:13-2:20
+  unknown type `Nowhere`
+  help: `type` gives a second name to a struct or enum of the host; write its main name on the right side
+
+E0271  interface 3:14-3:19
+  unknown type `Early`
+  help: `type` gives a second name to a struct or enum of the host; write its main name on the right side
+
+E0271  interface 4:12-4:15
+  only a host struct or enum can have a second name
+  help: `type` gives a second name to a struct or enum of the host; write its main name on the right side
+
+E0271  interface 5:12-5:21
+  only a host struct or enum can have a second name
+  help: this declaration in the .jrhi interface file could not be registered
+
+E0271  interface 6:6-6:12
+  cannot give the host type `Machine` the second name `string`: the name is already taken in this context
+  help: this declaration in the .jrhi interface file could not be registered
+
+E0271  interface 7:6-7:10
+  cannot give the host type `Machine` the second name `Disk`: the name is already taken in this context
+  help: this declaration in the .jrhi interface file could not be registered
+
+E0271  interface 8:6-8:11
+  cannot give the host type `Disk` the second name `Early`: the name is already taken in this context
+  help: this declaration in the .jrhi interface file could not be registered
+
+E0271  interface 12:5-12:25
+  only fn and const declarations belong in mod blocks
+  help: this declaration in the .jrhi interface file could not be registered
+

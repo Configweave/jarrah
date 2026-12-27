@@ -251,7 +251,10 @@ fn check_knows_the_second_names_of_an_interface() {
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/second-name");
     let out = check(&fixture);
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(out.status.success() && !stderr.contains("warning"), "{stderr}");
+    assert!(
+        out.status.success() && !stderr.contains("warning"),
+        "{stderr}"
+    );
 
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("second-name-faults");
     std::fs::create_dir_all(&dir).unwrap();
@@ -263,6 +266,9 @@ fn check_knows_the_second_names_of_an_interface() {
     .unwrap();
     std::fs::write(dir.join("main.jrh"), "fn main() {}\n").unwrap();
     let stderr = String::from_utf8(check(&dir).stderr).unwrap();
-    assert!(stderr.contains("api.jrhi:2:11: [E0271] unknown type"), "{stderr}");
+    assert!(
+        stderr.contains("api.jrhi:2:11: [E0271] unknown type"),
+        "{stderr}"
+    );
     assert!(stderr.contains("api.jrhi:3:6: [E0271]"), "{stderr}");
 }

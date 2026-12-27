@@ -431,7 +431,11 @@ fn second_names_meet_live_registrations() {
     assert!(diags.is_empty(), "{diags:?}");
     assert_eq!(jarrah_compiler::jrhi::render(&reg), text);
 
-    for src in ["type Vm = Signal\n", "struct Vm {}\n", "type Signal = Machine\n"] {
+    for src in [
+        "type Vm = Signal\n",
+        "struct Vm {}\n",
+        "type Signal = Machine\n",
+    ] {
         let (diags, _) = jarrah_compiler::jrhi::load(src, &mut reg);
         assert_eq!(diags.len(), 1, "{src}{diags:?}");
         assert_eq!(diags[0].code, "E0271");

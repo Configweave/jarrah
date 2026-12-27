@@ -1115,9 +1115,7 @@ impl<'a> Checker<'a> {
                 ),
                 _ => continue,
             };
-            if self.type_names.contains_key(&name.name)
-                || defs::is_builtin_type_name(&name.name)
-            {
+            if self.type_names.contains_key(&name.name) || defs::is_builtin_type_name(&name.name) {
                 let span = name.span;
                 let n = name.name.clone();
                 self.error_help(
