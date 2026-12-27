@@ -47,6 +47,10 @@ pub type RuntimeError = jarrah_core::fault::ScriptFault;
 /// Receives printed text and `true` for `println` (trailing newline).
 pub type PrintHook = Box<dyn FnMut(&str, bool)>;
 
+/// Says whether the fuel tank is filled again now that a host function has
+/// returned; see [`VmConfig::refuel`].
+pub type RefuelHook = Box<dyn FnMut() -> bool>;
+
 /// The default sink: the process's stdout.
 pub fn stdout_sink() -> PrintHook {
     Box::new(|s: &str, newline: bool| {
@@ -71,6 +75,23 @@ pub struct VmConfig {
     /// elements; see [`Vm::set_fuel`].
     /// `None` (the default) is unmetered.
     pub fuel: Option<u64>,
+    /// Asked each time a host function returns, also when it returns an
+    /// error. On `true` the tank goes back to the amount that it was last
+    /// set to, by [`VmConfig::fuel`] or [`Vm::set_fuel`]. On `false` it
+    /// stays as it is. `None` (the default) never fills it.
+    ///
+    /// The hook makes the fuel a limit on the work between two host calls. A
+    /// hook that always gives `true` removes the limit on the whole run: a
+    /// script that keeps calling host functions then never runs dry.
+    ///
+    /// Every function of a registered module is a host function, those of
+    /// the standard library modules (`math`, `time`, ...) too. Builtins
+    /// (`map`, `str`, `print`) are not, and the hook is not asked after
+    /// them. It is not asked while the `Vm` is unmetered.
+    ///
+    /// A panic in the hook goes through to the caller of the `Vm`, as a
+    /// panic in a host function does.
+    pub refuel: Option<RefuelHook>,
     /// Script call-depth limit; see [`Vm::set_call_depth_limit`].
     pub call_depth: usize,
     /// Maximum concurrently-nested calls from native code back into script:
@@ -109,6 +130,7 @@ impl Default for VmConfig {
     fn default() -> VmConfig {
         VmConfig {
             fuel: None,
+            refuel: None,
             call_depth: DEFAULT_CALL_DEPTH_LIMIT,
             reentry_depth: REENTRY_DEPTH_LIMIT,
             memory_limit: None,
@@ -121,6 +143,7 @@ impl std::fmt::Debug for VmConfig {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("VmConfig")
             .field("fuel", &self.fuel)
+            .field("refuel", &self.refuel.as_ref().map(|_| "<hook>"))
             .field("call_depth", &self.call_depth)
             .field("reentry_depth", &self.reentry_depth)
             .field("memory_limit", &self.memory_limit)
@@ -188,6 +211,10 @@ pub struct Vm {
     depth_limit: usize,
     /// Execution budget; see [`Vm::set_fuel`]. `None` means unmetered.
     fuel: Option<u64>,
+    /// The amount that `fuel` was last set to: what a refill gives.
+    full_tank: Option<u64>,
+    /// See [`VmConfig::refuel`].
+    refuel: Option<RefuelHook>,
     /// Live nested dispatch loops: script code called by a host function
     /// (`HostCtx::call_value`), by a builtin, or by a custom operator impl.
     /// Each one adds *native* stack, so they get their own, much smaller
@@ -271,6 +298,8 @@ impl Vm {
             frames: Vec::new(),
             depth_limit: config.call_depth,
             fuel: config.fuel,
+            full_tank: config.fuel,
+            refuel: config.refuel,
             nested_loops: 0,
             nested_limit: config.reentry_depth,
             walk_depth: 0,
@@ -310,7 +339,8 @@ impl Vm {
     /// internally is not metered) before faulting with a trappable
     /// "fuel exhausted" [`RuntimeError`]. `None` (the default): execution
     /// is unmetered. The tank belongs to the `Vm` and depletes across
-    /// calls until set again. Accounting is exact but charged at
+    /// calls until set again, or until [`VmConfig::refuel`] fills it back up
+    /// to `n`. Accounting is exact but charged at
     /// control-transfer points (jumps, calls, returns), so exhaustion —
     /// including the `Some(0)` edge — surfaces at the end of the current
     /// straight-line run of instructions: never past a host call or a
@@ -339,6 +369,7 @@ impl Vm {
     /// (`==` on strings, `len`, `find` on a string, `reverse`, `insert`, `remove`).
     pub fn set_fuel(&mut self, fuel: Option<u64>) {
         self.fuel = fuel;
+        self.full_tank = fuel;
     }
 
     /// Remaining fuel, or `None` if unmetered. Exact after a successful
@@ -1228,9 +1259,21 @@ impl Vm {
         let args = self.window(args_at, nargs as usize);
         let imp = self.host_fns[h as usize].clone();
         let mut ctx = VmHostCtx { vm: self };
-        match imp.call(&mut ctx, args) {
-            Ok(v) => Ok(v),
-            Err(e) => Err(self.host_fault(e)),
+        let result = imp.call(&mut ctx, args);
+        self.refill();
+        result.map_err(|e| self.host_fault(e))
+    }
+
+    /// A host function has returned: fill the tank again if the hook says so
+    /// ([`VmConfig::refuel`]). It works on `self.fuel`, which
+    /// [`Transfer::transfer_native`] lends for the call, so each dispatch
+    /// loop below this one gets the new amount when it takes its tank back.
+    fn refill(&mut self) {
+        if self.fuel.is_some()
+            && let Some(hook) = &mut self.refuel
+            && hook()
+        {
+            self.fuel = self.full_tank;
         }
     }
 

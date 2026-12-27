@@ -19,7 +19,11 @@
 //! the script corpus costs end to end; this suite isolates one transfer at
 //! a time.
 
-use jarrah::{Context, Error, Fault, HostCtx, Module, ScriptClosure, UnitExt, Vm};
+use std::cell::Cell;
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
+use std::rc::Rc;
+
+use jarrah::{Context, Error, Fault, HostCtx, Module, ScriptClosure, UnitExt, Vm, VmConfig};
 
 /// Bigger than any case here needs, so nothing measured is a truncated
 /// run. Fuel is charged in dispatched instructions, so the size of the
@@ -601,4 +605,208 @@ fn sorting_charges_n_log_n() {
         cost(&ctx, &source("\nxs.sort()")) - cost(&ctx, &source(""))
     };
     assert_eq!(sort(1 << 12) - sort(1 << 10), (13 << 12) - (11 << 10));
+}
+
+// ---------------------------------------------------------- refuel hook
+
+/// The budget of the refuel cases: enough for a few turns of their loops,
+/// and far from enough for all of them.
+const SMALL: u64 = 200;
+
+/// Run `source`'s `main` on a tank of [`SMALL`] with a hook that gives
+/// `answer`. Returns the result, how often the hook was asked, and the VM.
+fn run_refuelled(source: &str, answer: bool) -> (Result<i64, Error>, u32, Vm) {
+    let mut m = hosts();
+    m.fn_("fail", || -> Result<i64, String> { Err("no".into()) });
+    let ctx = Context::new().module(m);
+    let unit = ctx
+        .compile(source)
+        .unwrap_or_else(|e| panic!("case does not compile: {e}\n--- source ---\n{source}"));
+    let asked = Rc::new(Cell::new(0));
+    let count = asked.clone();
+    let mut vm = Vm::with_config(
+        &ctx,
+        VmConfig {
+            fuel: Some(SMALL),
+            refuel: Some(Box::new(move || {
+                count.set(count.get() + 1);
+                answer
+            })),
+            out: Box::new(|_, _| {}),
+            ..VmConfig::default()
+        },
+    );
+    let result = vm.call_unit(&unit, "main", ());
+    (result, asked.get(), vm)
+}
+
+#[track_caller]
+fn assert_exhausted(result: Result<i64, Error>) {
+    match result {
+        Err(Error::Runtime(e)) => assert_eq!(e.message, "fuel exhausted"),
+        other => panic!("expected fuel exhaustion, got {other:?}"),
+    }
+}
+
+const HOST_CALL_LOOP: &str = "use h\nfn main() -> int {\n    let t = 0\n    \
+     for i in 0..1000 { t = t + h::id(1) }\n    t\n}";
+
+#[test]
+fn a_refill_lets_a_loop_of_host_calls_pass_its_budget() {
+    let (result, asked, _) = run_refuelled(HOST_CALL_LOOP, true);
+    assert_eq!(result.unwrap(), 1000);
+    assert_eq!(asked, 1000);
+}
+
+#[test]
+fn a_hook_that_gives_false_changes_nothing() {
+    let (result, asked, vm) = run_refuelled(HOST_CALL_LOOP, false);
+    assert_exhausted(result);
+    assert!((1..1000).contains(&asked), "{asked}");
+    assert_eq!(vm.fuel(), Some(0));
+}
+
+#[test]
+fn a_loop_without_a_host_call_stops_with_the_hook() {
+    // The host call before the loop refills one time, and only then.
+    let (result, asked, _) = run_refuelled(
+        "use h\nfn main() -> int {\n    let t = h::id(1)\n    loop { t = t + 1 }\n    t\n}",
+        true,
+    );
+    assert_exhausted(result);
+    assert_eq!(asked, 1);
+}
+
+#[test]
+fn builtins_do_not_ask_the_hook() {
+    let (result, asked, _) = run_refuelled(
+        "fn main() -> int {\n    let xs = [1, 2].map(|x| x + 1)\n    print(str(xs))\n    xs.len()\n}",
+        true,
+    );
+    assert_eq!(result.unwrap(), 2);
+    assert_eq!(asked, 0);
+
+    let (result, asked, _) = run_refuelled(
+        "fn main() -> int { loop { print(str([1].map(|x| x))) }\n 0 }",
+        true,
+    );
+    assert_exhausted(result);
+    assert_eq!(asked, 0);
+}
+
+#[test]
+fn an_error_value_of_a_host_function_asks_the_hook() {
+    let (result, asked, _) = run_refuelled(
+        "use h\nfn main() -> int {\n    let t = 0\n    \
+         for i in 0..1000 { t = t + h::fail().unwrap_or(1) }\n    t\n}",
+        true,
+    );
+    assert_eq!(result.unwrap(), 1000);
+    assert_eq!(asked, 1000);
+}
+
+/// A host call in a run inside the run: `burn` leaves the inner tank nearly
+/// dry before the call, so the work after it, in the inner run and in the
+/// outer one, is only paid for when both go on with the new amount.
+#[test]
+fn a_refill_in_a_nested_run_reaches_the_outer_one() {
+    let burn = "fn burn() -> int {\n    let t = 0\n    for i in 0..8 { t = t + 1 }\n    t\n}\n";
+    let inner = "|x: int| -> int { let a = burn()\n let b = h::id(x)\n b + a - burn() }";
+    for body in [
+        // A builtin calls the script function.
+        format!("[1, 2, 3].map({inner}).len() + burn() - 8"),
+        // A host function calls it, and catches its fault or gives it on.
+        format!("h::apply({inner}, 3) + burn() - 8"),
+        format!("h::or({inner}, 3) + burn() + 2 - 8"),
+    ] {
+        let source = format!("use h\n{burn}fn main() -> int {{ let c = burn()\n {body} }}");
+        let (result, asked, _) = run_refuelled(&source, true);
+        assert_eq!(result.unwrap(), 3, "{source}");
+        assert!(asked > 0);
+        let (result, _, _) = run_refuelled(&source, false);
+        assert!(result.is_err(), "the budget covers the case: {source}");
+    }
+}
+
+#[test]
+fn a_refill_in_a_nested_run_gives_the_outer_run_the_exact_amount() {
+    // Only the host call inside `map` refills. What the outer run has at its
+    // end is then the new amount less the few instructions after the call,
+    // also when it had nearly nothing before.
+    let (result, asked, vm) = run_refuelled(
+        "use h\nfn main() -> int {\n    let t = 0\n    for i in 0..15 { t = t + 1 }\n    \
+         [1].map(|x| h::id(x)).len()\n}",
+        true,
+    );
+    assert_eq!(result.unwrap(), 1);
+    assert_eq!(asked, 1);
+    let left = vm.fuel().unwrap();
+    assert!((SMALL - 10..SMALL).contains(&left), "{left}");
+}
+
+#[test]
+fn a_refill_gives_the_amount_of_the_last_set_fuel() {
+    let ctx = host_context();
+    let unit = ctx.compile("use h\nfn main() -> int { h::id(7) }").unwrap();
+    let mut vm = Vm::with_config(
+        &ctx,
+        VmConfig {
+            fuel: Some(SMALL),
+            refuel: Some(Box::new(|| true)),
+            ..VmConfig::default()
+        },
+    );
+    let mut left = |fuel: Option<u64>| {
+        vm.set_fuel(fuel);
+        let n: i64 = vm.call_unit(&unit, "main", ()).unwrap();
+        assert_eq!(n, 7);
+        vm.fuel()
+    };
+    let after = SMALL - left(Some(SMALL)).unwrap();
+    assert!(after < 10, "{after}");
+    assert_eq!(left(Some(5_000)), Some(5_000 - after));
+    assert_eq!(left(Some(50)), Some(50 - after));
+    // Unmetered: there is no tank to fill.
+    assert_eq!(left(None), None);
+}
+
+#[test]
+fn an_unmetered_vm_does_not_ask_the_hook() {
+    let ctx = host_context();
+    let unit = ctx.compile(HOST_CALL_LOOP).unwrap();
+    let mut vm = Vm::with_config(
+        &ctx,
+        VmConfig {
+            refuel: Some(Box::new(|| panic!("asked without fuel"))),
+            ..VmConfig::default()
+        },
+    );
+    let n: i64 = vm.call_unit(&unit, "main", ()).unwrap();
+    assert_eq!(n, 1000);
+}
+
+#[test]
+fn a_panic_in_the_hook_reaches_the_caller() {
+    struct Cancelled;
+    let ctx = host_context();
+    for source in [
+        "use h\nfn main() -> int { h::id(1) }",
+        "use h\nfn main() -> int { [1].map(|x| h::id(x)).len() }",
+        "use h\nfn main() -> int { h::or(|x| h::id(x), 1) }",
+    ] {
+        let unit = ctx.compile(source).unwrap();
+        let mut vm = Vm::with_config(
+            &ctx,
+            VmConfig {
+                fuel: Some(SMALL),
+                refuel: Some(Box::new(|| resume_unwind(Box::new(Cancelled)))),
+                ..VmConfig::default()
+            },
+        );
+        let run = catch_unwind(AssertUnwindSafe(|| {
+            vm.call_unit::<_, i64>(&unit, "main", ())
+        }));
+        let payload = run.expect_err("the panic of the hook was lost");
+        assert!(payload.is::<Cancelled>(), "{source}");
+    }
 }
