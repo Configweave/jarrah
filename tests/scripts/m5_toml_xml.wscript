@@ -1,6 +1,6 @@
 // toml + xml modules sharing the Value type (parse JSON-ish, emit TOML).
 // expect: 8080
-// expect: name = "jarrah"
+// expect: name = "jarrah!"
 // expect: true
 // expect: rect
 // expect: 2
@@ -14,7 +14,7 @@ use xml
 use json
 
 fn main() -> int {
-    let conf = toml::parse("port = 8080\nname = \"jarrah\"").unwrap()
+    let conf = toml::parse("port = 8080\nname = \"jarrah!\"").unwrap()
     println(conf.get("port").unwrap().as_int().unwrap())
 
     // formats compose: Value parsed from TOML re-emits as TOML

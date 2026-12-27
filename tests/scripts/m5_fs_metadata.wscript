@@ -1,14 +1,14 @@
 // fs metadata: size, mtime_unix, walk.
 // expect: 5
 // expect: true
-// expect: /tmp/jarrah_m5_fsmeta/a.txt
-// expect: /tmp/jarrah_m5_fsmeta/sub
-// expect: /tmp/jarrah_m5_fsmeta/sub/b.txt
+// expect: /tmp/jarrah_m5_fs_meta/a.txt
+// expect: /tmp/jarrah_m5_fs_meta/sub
+// expect: /tmp/jarrah_m5_fs_meta/sub/b.txt
 
 use fs
 
 fn main() -> int {
-    let dir = "/tmp/jarrah_m5_fsmeta"
+    let dir = "/tmp/jarrah_m5_fs_meta"
     fs::create_dir_all(fs::join(dir, "sub")).unwrap()
     let a = fs::join(dir, "a.txt")
     let b = fs::join(fs::join(dir, "sub"), "b.txt")
