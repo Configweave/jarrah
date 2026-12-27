@@ -11,7 +11,7 @@ Jarrah is a scripting language that embeds in Rust applications the way Lua embe
 | Kind | Embeddable scripting language (Rust host) |
 | Binary | `jarrah` — `run` · `check` · `repl` · `lsp` |
 | Built in | Rust (workspace of crates: compiler, vm, std, macros, cli) |
-| Source | [github.com/Configweave/wscript](https://github.com/Configweave/wscript) |
+| Source | [github.com/Configweave/jarrah](https://github.com/Configweave/jarrah) |
 | Status | v1 complete (milestones M1–M7) + post-v1: interpolation, generics, multi-file scripts, callbacks, fuel |
 
 ## Related

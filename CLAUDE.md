@@ -73,7 +73,7 @@ the skill (delete `.claude/skills/jarrah` first — stale files aren't wiped).
 
 ### Issue tracker
 
-Issues live in GitHub Issues for `Configweave/wscript`, driven via the `gh`
+Issues live in GitHub Issues for `Configweave/jarrah`, driven via the `gh`
 CLI. See `docs/agents/issue-tracker.md`.
 
 ### Triage labels
