@@ -22,6 +22,8 @@ interfaces = ["api.jrhi"]
 
 Constants carry their value, not just their type — `const MAX_PANES: int = 16`. Module constants fold at compile time, so a declared value is what `jarrah check` folds into the script, and it must be the one the host registered.
 
+A second name that the host gave a type with `alias_type` is one line, `type Vm = Machine`. The right side is the main name of a struct or enum, and the line can stand before or after that declaration. An unknown type or a name that is already taken gives an `E0271` diagnostic with its place in the file. The form belongs to interface files only: in a script it is the error `E0270`.
+
 > [!NOTE]
 > **Feature gates grant capability**
 > Each stdlib module is a Cargo feature in jarrah-std (`math fs process json toml xml`, default all). Registering a module is what grants the capability — don't register `fs`, and scripts cannot touch the filesystem.

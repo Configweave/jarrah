@@ -525,9 +525,11 @@ impl Parser {
             | TokenKind::KwMod
             | TokenKind::KwConst
             | TokenKind::Hash => true,
-            // `units` is contextual — an item only when a name follows.
+            // `units` and `type` are contextual — an item only when a name
+            // follows.
             TokenKind::Ident(name) => {
-                name == "units" && matches!(self.nth_kind(1), TokenKind::Ident(_))
+                matches!(name.as_str(), "units" | "type")
+                    && matches!(self.nth_kind(1), TokenKind::Ident(_))
             }
             _ => false,
         }
@@ -600,6 +602,16 @@ impl Parser {
                 if name == "units" && matches!(self.nth_kind(1), TokenKind::Ident(_)) =>
             {
                 self.units_decl(derives, doc).map(Item::Units)
+            }
+            // `type` is contextual in the same way.
+            TokenKind::Ident(name)
+                if name == "type" && matches!(self.nth_kind(1), TokenKind::Ident(_)) =>
+            {
+                if !derives.is_empty() || opaque {
+                    let span = self.span();
+                    self.error("E0101", span, "attributes are not allowed on `type`");
+                }
+                self.type_alias_decl().map(Item::TypeAlias)
             }
             TokenKind::KwStruct => self.struct_decl(derives, opaque, doc).map(Item::Struct),
             TokenKind::KwEnum => self.enum_decl(derives, doc).map(Item::Enum),
@@ -828,6 +840,17 @@ impl Parser {
             doc,
             span,
         })
+    }
+
+    /// `type Vm = Machine` — a second name for a host type.
+    fn type_alias_decl(&mut self) -> Option<TypeAliasDecl> {
+        let kw = self.bump().span; // `type`
+        let name = self.expect_ident("type name after `type`")?;
+        self.expect(&TokenKind::Eq, "`=` after the type name")?;
+        let target = self.type_expr();
+        let span = kw.to(target.span);
+        self.terminate_stmt();
+        Some(TypeAliasDecl { name, target, span })
     }
 
     /// `open`: the span of the `(`, for an unclosed parameter list.

@@ -1,0 +1,4 @@
+E0270  1:6-1:8
+  `type` declarations are only valid in `.jrhi` interface files
+  help: a script cannot give a type a second name; the host does it for its own types with `Context::alias_type`
+

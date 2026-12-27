@@ -236,3 +236,33 @@ fn a_bare_entry_path_imports_below_the_working_directory() {
     let outside = analyze("../tests/scripts/modules/noop.jrh");
     assert_eq!(outside.sources.len(), 1, "outside the working directory");
 }
+
+/// A script that uses the second name of a host type checks with only the
+/// interface file, and `jarrah check` names the place of a fault in that file.
+#[test]
+fn check_knows_the_second_names_of_an_interface() {
+    let check = |dir: &Path| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_jarrah"))
+            .arg("check")
+            .arg(dir.join("main.jrh"))
+            .output()
+            .unwrap()
+    };
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/second-name");
+    let out = check(&fixture);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success() && !stderr.contains("warning"), "{stderr}");
+
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("second-name-faults");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("jarrah.toml"), "interfaces = [\"api.jrhi\"]\n").unwrap();
+    std::fs::write(
+        dir.join("api.jrhi"),
+        "struct Machine {}\ntype Vm = Nope\ntype Machine = Machine\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("main.jrh"), "fn main() {}\n").unwrap();
+    let stderr = String::from_utf8(check(&dir).stderr).unwrap();
+    assert!(stderr.contains("api.jrhi:2:11: [E0271] unknown type"), "{stderr}");
+    assert!(stderr.contains("api.jrhi:3:6: [E0271]"), "{stderr}");
+}

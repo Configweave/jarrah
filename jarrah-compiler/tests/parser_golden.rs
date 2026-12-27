@@ -162,6 +162,13 @@ fn render_item(src: &str, item: &Item, out: &mut String, depth: usize) {
                 render_ty(Some(&c.ty))
             ));
         }
+        Item::TypeAlias(t) => {
+            out.push_str(&format!(
+                "type {} = {}\n",
+                t.name.name,
+                render_ty(Some(&t.target))
+            ));
+        }
     }
 }
 

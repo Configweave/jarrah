@@ -354,3 +354,120 @@ fn scripts_typecheck_against_jrhi_alone() {
     let result = vm.call_name(&unit, "main", vec![]);
     assert!(result.is_err());
 }
+
+/// A registry with two second names for one type and one for another.
+fn second_names() -> jarrah::Registry {
+    let (diags, reg) = load(
+        "type Vm = Machine\n\
+         enum Signal { Stop, Go(Vm) }\n\
+         impl Vm {\n    fn peer(self, a0: Box) -> Vm\n}\n\
+         type Box = Machine\n\
+         type Event = Signal\n\
+         struct Machine { id: int, last: Option[Event] }\n\
+         mod lab {\n    fn make(a0: Event) -> Vm\n}\n",
+    );
+    assert!(diags.is_empty(), "{diags:?}");
+    reg
+}
+
+fn load(src: &str) -> (Vec<jarrah::Diagnostic>, jarrah::Registry) {
+    let mut reg = jarrah::Registry::new();
+    let (diags, _) = jarrah_compiler::jrhi::load(src, &mut reg);
+    (diags, reg)
+}
+
+/// Each second name with the main name of its type, sorted.
+fn names(reg: &jarrah::Registry) -> Vec<(String, String)> {
+    let mut names: Vec<_> = reg
+        .defs
+        .aliases()
+        .map(|(name, id)| (name.to_string(), reg.defs.name_of(id).to_string()))
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn second_names_round_trip() {
+    let live = second_names();
+    let want = [("Box", "Machine"), ("Event", "Signal"), ("Vm", "Machine")];
+    let want = want.map(|(a, b)| (a.to_string(), b.to_string()));
+    assert_eq!(names(&live), want);
+
+    let text = jarrah_compiler::jrhi::render(&live);
+    assert!(text.contains("\ntype Vm = Machine\n"), "{text}");
+    // Everything else is written with the main name.
+    for line in text.lines().filter(|l| !l.starts_with("type ")) {
+        for second in ["Vm", "Box", "Event"] {
+            assert!(!line.contains(second), "{line}");
+        }
+    }
+    let (diags, reloaded) = load(&text);
+    assert!(diags.is_empty(), "{diags:?}\n{text}");
+    assert_eq!(names(&reloaded), want);
+    assert_eq!(jarrah_compiler::jrhi::render(&reloaded), text);
+
+    let src = "use lab\nfn f(m: Vm) -> Box { m.peer(lab::make(Event::Go(m))) }";
+    assert!(jarrah_compiler::compile(src, &reloaded).is_ok());
+}
+
+/// The second names add their own lines and change nothing else.
+#[test]
+fn an_interface_without_second_names_is_unchanged() {
+    let plain = "struct Machine {\n    id: int,\n}\n";
+    let without = jarrah_compiler::jrhi::render(&load(plain).1);
+    let with = jarrah_compiler::jrhi::render(&load(&format!("{plain}type Vm = Machine\n")).1);
+    assert!(without.ends_with(&format!("\n\n{plain}")), "{without}");
+    assert_eq!(with, format!("{without}\ntype Vm = Machine\n"));
+}
+
+/// Loading over registrations that have the name already: the same type is no
+/// conflict, another type is one, whichever of the two comes first.
+#[test]
+fn second_names_meet_live_registrations() {
+    let mut reg = second_names();
+    let text = jarrah_compiler::jrhi::render(&reg);
+    let (diags, _) = jarrah_compiler::jrhi::load(&text, &mut reg);
+    assert!(diags.is_empty(), "{diags:?}");
+    assert_eq!(jarrah_compiler::jrhi::render(&reg), text);
+
+    for src in ["type Vm = Signal\n", "struct Vm {}\n", "type Signal = Machine\n"] {
+        let (diags, _) = jarrah_compiler::jrhi::load(src, &mut reg);
+        assert_eq!(diags.len(), 1, "{src}{diags:?}");
+        assert_eq!(diags[0].code, "E0271");
+        let at = &src[diags[0].span.lo as usize..diags[0].span.hi as usize];
+        assert!(["Vm", "Signal"].contains(&at), "{src}{at}");
+        assert_eq!(jarrah_compiler::jrhi::render(&reg), text);
+    }
+}
+
+/// The two faults, with the place of each and whatever the order is.
+#[test]
+fn a_faulty_second_name_is_reported_where_it_stands() {
+    for (src, at, text) in [
+        ("type Vm = Nope\n", "Nope", "unknown type `Nope`"),
+        (
+            "type Vm = Machine\nstruct Machine {}\nstruct Vm {}\n",
+            "Vm",
+            "already taken",
+        ),
+        (
+            "struct Vm {}\nstruct Machine {}\ntype Vm = Machine\n",
+            "Vm",
+            "already taken",
+        ),
+        ("struct M {}\ntype int = M\n", "int", "already taken"),
+        (
+            "struct M {}\ntype A = M\ntype A = M\n",
+            "A",
+            "already taken",
+        ),
+    ] {
+        let (diags, _) = load(src);
+        assert_eq!(diags.len(), 1, "{src}{diags:?}");
+        let span = diags[0].span;
+        assert_eq!(diags[0].code, "E0271");
+        assert!(diags[0].message.contains(text), "{src}{diags:?}");
+        assert_eq!(&src[span.lo as usize..span.hi as usize], at, "{src}");
+    }
+}

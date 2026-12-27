@@ -201,6 +201,29 @@ pub struct TraitDef {
 #[derive(Debug, Clone)]
 pub struct DefTable {
     pub defs: Vec<DefKind>,
+    /// Second names of host types, in registration order. Kept beside the
+    /// definitions and not in them, so that a second name moves no id and is
+    /// not part of the registry's fingerprint.
+    aliases: Vec<(String, DefId)>,
+}
+
+/// A type name that the language itself defines, whether or not it has an
+/// entry in a [`DefTable`].
+pub fn is_builtin_type_name(name: &str) -> bool {
+    matches!(
+        name,
+        "int"
+            | "float"
+            | "bool"
+            | "char"
+            | "unit"
+            | "string"
+            | "List"
+            | "Map"
+            | "Option"
+            | "Result"
+            | "weak"
+    )
 }
 
 impl Default for DefTable {
@@ -293,7 +316,10 @@ impl DefTable {
             operator: true,
         }));
         debug_assert_eq!(defs.len(), FIRST_FREE_DEF as usize);
-        DefTable { defs }
+        DefTable {
+            defs,
+            aliases: Vec::new(),
+        }
     }
 
     pub fn push(&mut self, def: DefKind) -> DefId {
@@ -318,9 +344,10 @@ impl DefTable {
         }
     }
 
-    /// The definition of that name, whatever kind it is. Names are unique
-    /// across kinds — a script cannot declare a struct and a trait called
-    /// the same thing — so there is nothing to disambiguate.
+    /// The definition whose main name this is, whatever kind it is. Names are
+    /// unique across kinds — a script cannot declare a struct and a trait
+    /// called the same thing — so there is nothing to disambiguate.
+    /// [`DefTable::by_name`] answers for second names too.
     pub fn id_of(&self, name: &str) -> Option<DefId> {
         (0..self.defs.len())
             .map(|i| DefId(i as u32))
@@ -392,24 +419,55 @@ impl DefTable {
         }
     }
 
-    /// Find a host-registered def by its Rust `TypeId`.
-    /// The def a script-visible type name refers to.
+    /// The def a script-visible type name refers to: a main name or a second
+    /// name ([`DefTable::alias_type`]).
     ///
     /// Names are unique across the table — host registration asserts it
     /// (`assert_name_free`) and the checker rejects a script declaration
     /// that shadows one — so there is exactly one answer, or none.
     pub fn by_name(&self, name: &str) -> Option<DefId> {
-        self.defs
-            .iter()
-            .position(|d| match d {
-                DefKind::Struct(s) => s.name == name,
-                DefKind::Enum(e) => e.name == name,
-                DefKind::Trait(t) => t.name == name,
-                DefKind::Unit(u) => u.name == name,
-            })
-            .map(|i| DefId(i as u32))
+        self.id_of(name).or_else(|| {
+            self.aliases
+                .iter()
+                .find(|(alias, _)| alias == name)
+                .map(|(_, id)| *id)
+        })
     }
 
+    /// Give a host-registered struct or enum a second name. Scripts may write
+    /// either one. [`DefTable::name_of`] keeps answering the main name.
+    ///
+    /// An error when `id` is not a host type, or when the name is taken: by a
+    /// builtin type, by a definition, or by another second name.
+    pub fn alias_type(&mut self, name: &str, id: DefId) -> Result<(), String> {
+        let is_host = match self.defs.get(id.index()) {
+            Some(DefKind::Struct(s)) => s.host,
+            Some(DefKind::Enum(e)) => e.host,
+            _ => false,
+        };
+        if !is_host {
+            return Err(format!(
+                "cannot give `{}` the second name `{name}`: it is not a host type",
+                self.name_of(id)
+            ));
+        }
+        if is_builtin_type_name(name) || self.by_name(name).is_some() {
+            return Err(format!(
+                "cannot give the host type `{}` the second name `{name}`: the name is \
+                 already taken in this context",
+                self.name_of(id)
+            ));
+        }
+        self.aliases.push((name.to_string(), id));
+        Ok(())
+    }
+
+    /// Every second name with the type it stands for, in registration order.
+    pub fn aliases(&self) -> impl Iterator<Item = (&str, DefId)> {
+        self.aliases.iter().map(|(name, id)| (name.as_str(), *id))
+    }
+
+    /// Find a host-registered def by its Rust `TypeId`.
     pub fn by_rust_type(&self, ty: std::any::TypeId) -> Option<DefId> {
         self.defs
             .iter()
