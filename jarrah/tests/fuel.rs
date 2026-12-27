@@ -710,14 +710,14 @@ fn an_error_value_of_a_host_function_asks_the_hook() {
 /// outer one, is only paid for when both go on with the new amount.
 #[test]
 fn a_refill_in_a_nested_run_reaches_the_outer_one() {
-    let burn = "fn burn() -> int {\n    let t = 0\n    for i in 0..15 { t = t + 1 }\n    t\n}\n";
+    let burn = "fn burn() -> int {\n    let t = 0\n    for i in 0..12 { t = t + 1 }\n    t\n}\n";
     let inner = "|x: int| -> int { let a = burn()\n let b = h::id(x)\n b + a - burn() }";
     for body in [
         // A builtin calls the script function.
-        format!("[1, 2, 3].map({inner}).len() + burn() - 15"),
+        format!("[1, 2, 3].map({inner}).len() + burn() - 12"),
         // A host function calls it, and catches its fault or gives it on.
-        format!("h::apply({inner}, 3) + burn() - 15"),
-        format!("h::or({inner}, 3) + burn() + 2 - 15"),
+        format!("h::apply({inner}, 3) + burn() - 12"),
+        format!("h::or({inner}, 3) + burn() + 2 - 12"),
     ] {
         let source = format!("use h\n{burn}fn main() -> int {{ let c = burn()\n {body} }}");
         let (result, asked, _) = run_refuelled(&source, true);
