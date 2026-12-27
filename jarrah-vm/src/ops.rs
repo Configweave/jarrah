@@ -705,8 +705,8 @@ mod tests {
 
     #[test]
     fn eq_maps_by_value() {
-        use std::collections::BTreeMap;
         use jarrah_core::value::Key;
+        use std::collections::BTreeMap;
         let mut vm = test_vm();
         let mk = |k: &str, v: i64| {
             let mut m = BTreeMap::new();

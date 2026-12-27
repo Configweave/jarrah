@@ -23,7 +23,6 @@ use std::fmt;
 use std::marker::PhantomData;
 use std::sync::Arc;
 
-pub use session::{RunOutcome, Session, SessionBuilder};
 pub use jarrah_compiler::{
     Analysis, CompileFailure, Compiled, ImportSpec, NoImports, ResolvedSource, SourceResolver,
 };
@@ -45,6 +44,7 @@ pub use jarrah_vm::{
     DEFAULT_CALL_DEPTH_LIMIT, PrintHook, REENTRY_DEPTH_LIMIT, RuntimeError, TraceFrame, VmConfig,
     stdout_sink,
 };
+pub use session::{RunOutcome, Session, SessionBuilder};
 
 // Used by `#[derive(Script)]` expansions; not public API.
 #[doc(hidden)]

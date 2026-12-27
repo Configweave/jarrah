@@ -19,10 +19,10 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use rustyline::DefaultEditor;
-use rustyline::error::ReadlineError;
 use jarrah::{DefTable, Session, Value};
 use jarrah_compiler::ast::{Item, Stmt};
+use rustyline::DefaultEditor;
+use rustyline::error::ReadlineError;
 
 use crate::diag_render;
 use crate::manifest::Project;
@@ -42,7 +42,11 @@ pub fn run(project: Project) -> ExitCode {
     };
     let history = history_path();
     if let Some(path) = &history {
-        let old = if path.exists() { None } else { old_history_path() };
+        let old = if path.exists() {
+            None
+        } else {
+            old_history_path()
+        };
         // absent on first run — fine
         let _ = editor.load_history(old.as_ref().unwrap_or(path));
     }
@@ -275,10 +279,7 @@ impl Repl {
             all.extend(analysis.check.diags.clone());
             all
         };
-        if errors
-            .iter()
-            .any(|d| d.severity == jarrah::Severity::Error)
-        {
+        if errors.iter().any(|d| d.severity == jarrah::Severity::Error) {
             diag_render::Renderer::stderr().render_multi(
                 &analysis.sources,
                 &analysis.source_map,

@@ -13,13 +13,13 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-use tower_lsp_server::jsonrpc::Result as LspResult;
-use tower_lsp_server::ls_types::*;
-use tower_lsp_server::{Client, LanguageServer, LspService, Server};
 use jarrah::Session;
 use jarrah::core::registry::{HostKind, HostRef};
 use jarrah_compiler::check::{CompletionKind, render_sig};
 use jarrah_compiler::wscripti::WscriptiIndex;
+use tower_lsp_server::jsonrpc::Result as LspResult;
+use tower_lsp_server::ls_types::*;
+use tower_lsp_server::{Client, LanguageServer, LspService, Server};
 
 use crate::diag_render::{file_idx, span_shift_back};
 use crate::manifest::{Mode, Project, project_for};
@@ -401,10 +401,7 @@ fn wscripti_span(host: &HostRef, index: &WscriptiIndex) -> Option<jarrah::Span> 
         .copied()
 }
 
-fn lookup_wscripti<F>(
-    indexes: &[(PathBuf, WscriptiIndex)],
-    f: F,
-) -> Option<(PathBuf, jarrah::Span)>
+fn lookup_wscripti<F>(indexes: &[(PathBuf, WscriptiIndex)], f: F) -> Option<(PathBuf, jarrah::Span)>
 where
     F: Fn(&WscriptiIndex) -> Option<jarrah::Span>,
 {

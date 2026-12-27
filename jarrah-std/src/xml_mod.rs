@@ -24,9 +24,9 @@
 
 use std::collections::HashMap;
 
+use jarrah_core::Module;
 use quick_xml::events::Event;
 use quick_xml::{Reader, XmlVersion};
-use jarrah_core::Module;
 
 use crate::value::DynValue;
 

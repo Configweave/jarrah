@@ -15,8 +15,8 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use diag_render::Renderer;
-use manifest::{Mode, project_for};
 use jarrah::{PrintHook, RunOutcome, VmConfig};
+use manifest::{Mode, project_for};
 
 pub fn read_source(path: &str) -> Result<String, ExitCode> {
     std::fs::read_to_string(path).map_err(|e| {

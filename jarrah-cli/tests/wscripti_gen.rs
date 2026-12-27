@@ -165,9 +165,7 @@ fn check_and_run_agree_on_host_const_values() {
     assert!(diags.is_empty(), "{diags:?}");
 
     let src = "use zoo\nfn main() -> int { zoo::MAX_PANES }";
-    let checked = jarrah_compiler::compile(src, &from_interface)
-        .unwrap()
-        .unit;
+    let checked = jarrah_compiler::compile(src, &from_interface).unwrap().unit;
     let ran = live.compile(src).unwrap();
 
     // Module consts fold at compile time, so the interface-only unit runs
