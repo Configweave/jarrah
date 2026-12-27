@@ -1,6 +1,6 @@
 // fs module: write, read, list, paths, cleanup.
-// expect: hello wscript
-// expect: hello wscript!
+// expect: hello, jarrah
+// expect: hello, jarrah!
 // expect: true
 // expect: m5_fs_test.txt
 // expect: txt
@@ -9,10 +9,10 @@
 use fs
 
 fn main() -> int {
-    let dir = "/tmp/wscript_m5_fs"
+    let dir = "/tmp/jarrah_m5_dir"
     fs::create_dir_all(dir).unwrap()
     let path = fs::join(dir, "m5_fs_test.txt")
-    fs::write(path, "hello wscript").unwrap()
+    fs::write(path, "hello, jarrah").unwrap()
     println(fs::read_to_string(path).unwrap())
     fs::append(path, "!").unwrap()
     println(fs::read_to_string(path).unwrap())

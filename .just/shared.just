@@ -24,16 +24,16 @@ workspace-lint: require-cargo
 workspace-test: require-cargo
 	cargo test --workspace
 
-# Run one wscript example script by name (see examples/)
+# Run one jarrah example script by name (see examples/)
 [group('run')]
 example-run name: require-cargo
-	cargo run -q -p wscript-cli -- run examples/{{name}}.wscript
+	cargo run -q -p jarrah-cli -- run examples/{{name}}.wscript
 
 # Run the embedded host-app example (Rust embedding gate)
 [group('run')]
 host-app-run: require-cargo
-	cargo run -q -p wscript --example host_app
+	cargo run -q -p jarrah --example host_app
 
-# Run every example (wscript scripts + the embedded host app)
+# Run every example (jarrah scripts + the embedded host app)
 [group('run')]
 examples-run: (example-run 'fib') (example-run 'fizzbuzz') (example-run 'tasklist') (example-run 'shapes') (example-run 'config_tool') host-app-run

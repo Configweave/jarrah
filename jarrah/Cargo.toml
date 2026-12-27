@@ -1,0 +1,20 @@
+[package]
+name = "jarrah"
+description = "jarrah: an embeddable, statically typed scripting language for Rust"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+
+[features]
+default = ["std"]
+# Re-export jarrah-std (PRD §2); disable for minimal embeddings.
+std = ["dep:jarrah-std"]
+
+[dependencies]
+jarrah-core.workspace = true
+jarrah-compiler.workspace = true
+jarrah-vm.workspace = true
+jarrah-macros.workspace = true
+jarrah-std = { workspace = true, optional = true }

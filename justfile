@@ -1,4 +1,4 @@
-# wscript build & test automation — run bare `just` to list recipes.
+# jarrah build & test automation — run bare `just` to list recipes.
 
 # Verification gate — the merge bar (`just ci::check`)
 mod ci '.just/ci'
@@ -32,8 +32,8 @@ build: workspace-build
 # Cutting a release is a trailer on an empty commit, not a recipe — see the
 # Releases section of README.md. Only the version stamp lives here, because only
 # the version stamp is repo-specific enough to get wrong quietly: the internal
-# crates pin each other by version as well as by path (`wscript-core = { path =
-# "wscript-core", version = "0.2.0" }`), so replacing only the
+# crates pin each other by version as well as by path (`jarrah-core = { path =
+# "jarrah-core", version = "0.2.0" }`), so replacing only the
 # `[workspace.package]` version — the obvious edit, and the one the rest of the
 # fleet's release workflows make — leaves those requirements behind. A patch
 # bump still resolves under caret semantics, so it looks fine right up until the
@@ -63,25 +63,25 @@ release-stamp version: require-cargo
 
 # ----------------------------------------------------------------- test
 
-# Regenerate wscript-std/wscripti/std.wscripti after changing stdlib registrations
+# Regenerate jarrah-std/wscripti/std.wscripti after changing stdlib registrations
 [group('test')]
 wscripti-regen:
-	WSCRIPT_REGEN_WSCRIPTI=1 cargo test -p wscript-cli --test wscripti_gen
+	JARRAH_REGEN_WSCRIPTI=1 cargo test -p jarrah-cli --test wscripti_gen
 
 # Regenerate committed diagnostic/parser snapshots, then review with `git diff`
 [group('test')]
 snap-regen:
-	WSCRIPT_REGEN_SNAP=1 cargo test -p wscript-compiler
+	JARRAH_REGEN_SNAP=1 cargo test -p jarrah-compiler
 
 # Regenerate tests/fuel.snap (what each script costs to run), then review the diff
 [group('test')]
 fuel-regen:
-	WSCRIPT_REGEN_FUEL=1 cargo test -p wscript-cli --test fuel_snapshot
+	JARRAH_REGEN_FUEL=1 cargo test -p jarrah-cli --test fuel_snapshot
 
 # Give random source text to the compiler for SECONDS (`just ci::check` runs a short, fixed part)
 [group('test')]
 fuzz-run seconds='300' seed='2':
-	WSCRIPT_FUZZ_SECONDS={{seconds}} WSCRIPT_FUZZ_SEED={{seed}} cargo test -p wscript-cli --test fuzz -- --nocapture
+	JARRAH_FUZZ_SECONDS={{seconds}} JARRAH_FUZZ_SEED={{seed}} cargo test -p jarrah-cli --test fuzz -- --nocapture
 
 # Test everything
 [group('test')]
@@ -102,19 +102,19 @@ workspace-fmt:
 
 # ------------------------------------------------------------------ run
 
-# Start the wscript REPL
+# Start the jarrah REPL
 [group('run')]
 repl-start:
-	cargo run -q -p wscript-cli -- repl
+	cargo run -q -p jarrah-cli -- repl
 
 # Run microbenchmarks vs Lua/Rhai/Rune (release profile)
 [group('run')]
 bench-run:
-	cargo run --release -p wscript-benchmarks
+	cargo run --release -p jarrah-benchmarks
 
 # ------------------------------------------------------------------ docs
 
-# The docs site + wscript wskill are authored in wdoc and rendered by the `wcl`
+# The docs site + jarrah wskill are authored in wdoc and rendered by the `wcl`
 # CLI (install: https://wcl.dev). These recipes need `wcl` on PATH.
 
 # Serve the docs site with live reload (/ = landing, /wskills/wscript/ = reference)
@@ -127,7 +127,7 @@ docs-serve *ARGS:
 docs-build *ARGS:
 	wcl wdoc build docs/main.wcl --out docs/_site {{ARGS}}
 
-# Build the wscript skill into .claude/skills/wscript/ (committed) from the wscript wskill
+# Build the jarrah skill into .claude/skills/wscript/ (committed) from the jarrah wskill
 [group('docs')]
 skill-build *ARGS:
 	wcl wdoc skill docs/wskills/wscript/wdoc/skill/main.wcl --out .claude/skills/wscript {{ARGS}}
