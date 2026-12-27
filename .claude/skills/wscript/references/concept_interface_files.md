@@ -5,7 +5,8 @@ _.wscripti files declare the host API so the LSP and `wscript check` understand 
 The editor has never seen your host API. `ctx.write_interface("api.wscripti")` dumps
 every registered signature into a `.wscripti` file — a strict, diff-friendly subset of
 wscript syntax (declarations only, think `.d.ts`). A `wscript.toml` next to your scripts
-lists the interface files.
+lists the interface files. Within one interface file, structs and enums can refer
+to each other in any declaration order.
 
 
 ```rust
