@@ -42,7 +42,7 @@ site jarrah {
     item "Features"        { href = "#features" }
     item "Reference"       { href = "#reference" }
     item "Getting started" { href = "#start" }
-    item "Source"          { href = "https://github.com/Configweave/wscript" }
+    item "Source"          { href = "https://github.com/Configweave/jarrah" }
   }
 }
 

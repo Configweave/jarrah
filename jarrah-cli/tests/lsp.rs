@@ -622,6 +622,54 @@ fn lsp_resolves_a_host_symbol_declared_in_an_interface() {
     lsp.notify("exit", "null");
 }
 
+/// The editor accepts the second name of a host type with only the interface
+/// file, shows the main name on hover and offers both names.
+#[test]
+fn lsp_knows_the_second_name_of_a_host_type() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/second-name");
+    let entry = root.join("main.jrh");
+    let text = std::fs::read_to_string(&entry).expect("fixture readable");
+    let entry_uri = format!("file://{}", entry.display());
+
+    let mut lsp = Lsp::start();
+    let id = lsp.request(
+        "initialize",
+        &format!(
+            r#"{{"capabilities":{{}},"rootUri":"file://{}"}}"#,
+            root.display()
+        ),
+    );
+    lsp.read_until(&format!("\"id\":{id}"));
+    lsp.notify("initialized", "{}");
+    lsp.notify(
+        "textDocument/didOpen",
+        &format!(
+            r#"{{"textDocument":{{"uri":"{entry_uri}","languageId":"jarrah","version":1,"text":{}}}}}"#,
+            serde_jsonish(&text)
+        ),
+    );
+    let diags = lsp.read_until("publishDiagnostics");
+    assert!(diags.contains(r#""diagnostics":[]"#), "{diags}");
+
+    // On `Vm` in `fn grow(vm: Vm)`.
+    let params = format!(
+        r#"{{"textDocument":{{"uri":"{entry_uri}"}},"position":{{"line":2,"character":13}}}}"#
+    );
+    let id = lsp.request("textDocument/hover", &params);
+    let hover = lsp.read_until(&format!("\"id\":{id}"));
+    assert!(hover.contains("Machine"), "{hover}");
+
+    let id = lsp.request("textDocument/completion", &params);
+    let completions = lsp.read_until(&format!("\"id\":{id}"));
+    for name in ["Vm", "Machine"] {
+        let label = format!(r#""label":"{name}""#);
+        assert!(completions.contains(&label), "{completions}");
+    }
+
+    lsp.request("shutdown", "null");
+    lsp.notify("exit", "null");
+}
+
 /// Every registration in the CLI's own registry — the whole stdlib, the
 /// biggest one that exists — is nameable from its host index.
 ///

@@ -139,6 +139,19 @@ impl Context {
         self
     }
 
+    /// Give a type that is already registered a second name, for example the
+    /// old one after a rename. Scripts may write either name, and both are the
+    /// same type. Diagnostics and `str()` show the main name.
+    ///
+    /// Panics when `T` is not registered here, or when the name is taken by a
+    /// builtin type, a registered type or another second name — host
+    /// programming errors, like two types with one name.
+    /// [`Registry::alias_type`] returns the error instead.
+    pub fn alias_type<T: ScriptType + 'static>(mut self, name: &str) -> Context {
+        alias_type::<T>(Arc::make_mut(&mut self.registry), name);
+        self
+    }
+
     pub fn registry(&self) -> &Registry {
         &self.registry
     }
@@ -193,6 +206,17 @@ impl Context {
         resolver: &dyn SourceResolver,
     ) -> Result<jarrah_compiler::Compiled, jarrah_compiler::CompileFailure> {
         jarrah_compiler::compile_entry(entry_path, entry_src, resolver, &self.registry)
+    }
+}
+
+/// [`Context::alias_type`] and [`SessionBuilder::alias_type`]. Looks `T` up
+/// rather than registering it, because that would move the type indices.
+fn alias_type<T: ScriptType + 'static>(reg: &mut Registry, name: &str) {
+    let added = jarrah_core::host::lookup_def::<T>(&reg.defs)
+        .map_err(|e| e.to_string())
+        .and_then(|def| reg.alias_type(name, def));
+    if let Err(e) = added {
+        panic!("alias_type(\"{name}\"): {e}");
     }
 }
 

@@ -42,6 +42,8 @@ the skill (delete `.claude/skills/jarrah` first — stale files aren't wiped).
   change, and a direct push bypasses them.
 - Standard Rust toolchain: `cargo build`, `cargo test`, `cargo clippy`,
   `cargo fmt`.
+  When you update Rust in the build container, update `channel` in
+  `rust-toolchain.toml` to match. GitHub Actions reads that file in every Rust job.
 - `just ci::check` is the merge bar — format check, lint, tests, examples. It
   lives in `.just/ci/mod.just`; its recipes are in `.just/shared.just` so both
   the module and the root justfile can import them. `.github/workflows/ci.yml`
@@ -71,7 +73,7 @@ the skill (delete `.claude/skills/jarrah` first — stale files aren't wiped).
 
 ### Issue tracker
 
-Issues live in GitHub Issues for `Configweave/wscript`, driven via the `gh`
+Issues live in GitHub Issues for `Configweave/jarrah`, driven via the `gh`
 CLI. See `docs/agents/issue-tracker.md`.
 
 ### Triage labels

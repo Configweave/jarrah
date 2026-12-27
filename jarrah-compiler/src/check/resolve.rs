@@ -217,7 +217,10 @@ pub(crate) fn resolve_type(scope: &mut impl TypeScope, t: &TypeExpr) -> Type {
                     Type::Result(Box::new(ok), Box::new(e))
                 }
                 other => {
-                    let msg = format!("`{other}` does not take type arguments");
+                    let name = scope
+                        .type_named(other)
+                        .map_or(other, |id| scope.defs().name_of(id));
+                    let msg = format!("`{name}` does not take type arguments");
                     let help = if scope.type_param(other).is_some() {
                         "type parameters do not take type arguments".to_string()
                     } else {
@@ -248,8 +251,8 @@ pub(crate) fn resolve_type(scope: &mut impl TypeScope, t: &TypeExpr) -> Type {
                 }
                 Type::Dyn(id)
             }
-            Some(_) => {
-                let msg = format!("`{}` is not a trait", ident.name);
+            Some(id) => {
+                let msg = format!("`{}` is not a trait", scope.defs().name_of(id));
                 error(scope, "E0211", ident.span, msg);
                 Type::Error
             }

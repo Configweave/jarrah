@@ -148,6 +148,19 @@ impl SessionBuilder {
         self
     }
 
+    /// Give a type that is already registered a second name, for example the
+    /// old one after a rename. Scripts may write either name, and both are the
+    /// same type. Diagnostics and `str()` show the main name.
+    ///
+    /// Panics when `T` is not registered here, or when the name is taken by a
+    /// builtin type, a registered type or another second name — host
+    /// programming errors, like two types with one name.
+    /// [`Registry::alias_type`] returns the error instead.
+    pub fn alias_type<T: ScriptType + 'static>(mut self, name: &str) -> SessionBuilder {
+        crate::alias_type::<T>(&mut self.registry, name);
+        self
+    }
+
     /// Use an already-assembled registry, discarding anything registered
     /// so far. This is the `.jrhi` path: `jarrah check` loads a
     /// manifest's interfaces into a fresh registry and hands it over

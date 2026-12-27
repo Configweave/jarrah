@@ -1,0 +1,4 @@
+type Vm = Machine
+type
+
+fn after() -> int { 1 }

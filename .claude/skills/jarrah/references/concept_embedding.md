@@ -49,6 +49,18 @@ m.ty::<Config>()
 
 Names are documentation, not type structure: `fn(int) -> int` is one type however its parameters are written. A count that disagrees with the closure's arity is a registration-time panic, not a script error.
 
+## A second name for a type
+
+When you rename a host type, scripts that use the old name stop compiling. Give the type its old name as a second name, after the type is registered:
+
+```rust
+let ctx = Context::new()
+    .module(lab)                       // registers `Machine`
+    .alias_type::<Machine>("Vm");      // scripts may also write `Vm`
+```
+
+Both names are the same type: a script may write either one wherever a type name stands, and a value of one is accepted where the other stands. There is no warning, and diagnostics and `str()` show the main name. `Session::builder()` has the same method. A name that is taken by a builtin type, a registered type or another second name is a registration-time panic, also when the other type is registered later. `Registry::alias_type(name, def)` returns that error instead. A second name changes no type or function number, so a unit still runs on a `Vm` whose context differs only in second names. The generated [interface file](../references/concept_interface_files.md) lists the second names.
+
 ## The pieces
 
 | Piece | Role |

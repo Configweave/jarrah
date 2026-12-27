@@ -14,6 +14,8 @@ use jarrah::Session;
 use jarrah::core::file_names::{MANIFEST, OLD_MANIFEST, both_names_warning, old_name_warning};
 use jarrah_compiler::jrhi::JrhiIndex;
 
+use crate::diag_render::line_col;
+
 #[derive(Clone)]
 pub struct Manifest {
     pub interfaces: Vec<PathBuf>,
@@ -218,7 +220,13 @@ pub fn load_interfaces(
             Ok(text) => {
                 let (diags, index) = jarrah_compiler::jrhi::load(&text, reg);
                 for d in diags {
-                    eprintln!("warning: {}: [{}] {}", path.display(), d.code, d.message);
+                    let (line, col) = line_col(&text, d.span.lo as usize);
+                    eprintln!(
+                        "warning: {}:{line}:{col}: [{}] {}",
+                        path.display(),
+                        d.code,
+                        d.message
+                    );
                 }
                 indexes.push((path.clone(), index));
             }

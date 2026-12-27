@@ -344,6 +344,7 @@ The point of Jarrah is scripting against host-registered APIs the LSP has never 
 
 - `Context::write_interface(path)` dumps every registered module/function/type/const signature to a `.jrhi` interface file — a *textual, human-readable* subset of Jarrah syntax (declarations only, no bodies), versioned and diff-friendly. Think `.d.ts`.
 - Within one `.jrhi` file, structs and enums may refer to each other in any declaration order.
+- `type Vm = Machine` gives a host struct or enum a second name (`Context::alias_type`). The form is only valid in `.jrhi` files.
 - A small project manifest (`jarrah.toml`) in the workspace root lists `.jrhi` files (and later, settings). The LSP and `jarrah check` both honor it.
 - `jarrah-std` ships generated `.jrhi` files for its modules so the LSP works out of the box for CLI scripts.
 - The `.jrhi` grammar is a strict subset of the language grammar — parse it with the same parser.

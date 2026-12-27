@@ -16,7 +16,7 @@ use process::run            // import a single item
 
 fn main() -> int {
     let h = math::imax(0, -5)        // module::fn
-    fs::write("out.txt", "hi")?
+    fs::write("out.txt", "hi").unwrap()
     0
 }
 SRC
@@ -30,7 +30,7 @@ use helpers::double               // import one fn into scope
 use "./sub/geo.jrh" as geo    // explicit path, relative to this file
 SRC
     }
-    p "Rules: a registered host module wins over a file of the same name. Each file is a module named by its stem (or `as` alias) — names are unique program-wide. Cyclic imports are fine (there are no top-level statements, so no initialization order). Types declared in any file are ambient across the program, like host types; functions are file-scoped and reached via `module::fn`. Files are loaded only from the directory of the entry file, the directories below it, and `src_roots`: a path that leads elsewhere (`..`, an absolute path, a symbolic link) is an error, and so is a file that does not end in `.jrh` (or in the ending of the entry file). `jarrah check` and the editor take the file that you check as the entry file, so a project whose files import from a parent directory lists that directory in `src_roots`. Only the *entry* file's fns are callable by the host. The whole graph compiles into one unit — diagnostics and stack traces name the right file."
+    p "Rules: a registered host module wins over a file of the same name. Each file is a module named by its stem (or `as` alias) — names are unique program-wide. Cyclic imports are fine (there are no top-level statements, so no initialization order). Types declared in any file are ambient across the program, like host types; functions are file-scoped and reached via `module::fn`. Files are loaded only from the directory of the entry file, the directories below it, and `src_roots`: a path that leads elsewhere (`..`, an absolute path, a symbolic link) is an error. Imported files must end in `.jrh` or have the same extension as the entry file. Jarrah also accepts the old `.wscript` extension with a warning. `jarrah check` and the editor take the file that you check as the entry file, so a project whose files import from a parent directory lists that directory in `src_roots`. Only the *entry* file's fns are callable by the host. The whole graph compiles into one unit — diagnostics and stack traces name the right file."
     callout "The prelude" { class = ["info"]  body = "Always available, no import: `print println str fmt same weak int float`. See the Prelude fact." }
   }
 }

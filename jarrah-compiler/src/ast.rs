@@ -36,6 +36,8 @@ pub enum Item {
     Mod(ModDecl),
     /// `const NAME: type` — interface files (`.jrhi`) only.
     Const(ConstDecl),
+    /// `type Vm = Machine` — interface files (`.jrhi`) only.
+    TypeAlias(TypeAliasDecl),
 }
 
 /// A module declaration block, valid only in `.jrhi` interface files
@@ -58,6 +60,16 @@ pub struct ConstDecl {
     /// declaration omitted it, which the loader reports.
     pub value: Option<Expr>,
     pub doc: Option<String>,
+    pub span: Span,
+}
+
+/// A second name for a host type, valid only in `.jrhi` interface files.
+#[derive(Debug)]
+pub struct TypeAliasDecl {
+    pub name: Ident,
+    /// A type expression so that any alias parses. The interface loader
+    /// accepts only the name of a host type.
+    pub target: TypeExpr,
     pub span: Span,
 }
 
@@ -541,7 +553,12 @@ pub fn walk_item<'a, V: Visit<'a>>(v: &mut V, item: &'a Item) {
                 v.visit_item(item);
             }
         }
-        Item::Use(_) | Item::Struct(_) | Item::Enum(_) | Item::Trait(_) | Item::Const(_) => {}
+        Item::Use(_)
+        | Item::Struct(_)
+        | Item::Enum(_)
+        | Item::Trait(_)
+        | Item::Const(_)
+        | Item::TypeAlias(_) => {}
     }
 }
 
