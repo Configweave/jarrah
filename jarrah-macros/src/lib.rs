@@ -10,6 +10,11 @@
 //! Generated code references the `jarrah` umbrella crate by default; inside
 //! crates that depend on `jarrah-core` directly, use
 //! `#[script(crate_path = "jarrah_core")]`.
+//!
+//! A crate that depends on the umbrella under another name, for example
+//! `wscript = { package = "jarrah", ... }`, puts
+//! `extern crate wscript as jarrah;` in its crate root, so that the default
+//! path resolves.
 
 use proc_macro::TokenStream;
 use proc_macro2::TokenStream as TokenStream2;

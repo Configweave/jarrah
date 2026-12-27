@@ -73,7 +73,7 @@ fn run_jarrah(src: &str, expected: i64) -> Duration {
     // not the embedding. Going through a `Session` anyway keeps the
     // benchmark on the same entry point every other tool uses.
     let session = jarrah::Session::builder().build();
-    let compiled = match session.compile("bench.jarrah", src) {
+    let compiled = match session.compile("bench.wscript", src) {
         Ok(c) => c,
         Err(f) => panic!("jarrah compile: {:?}", f.diags),
     };
