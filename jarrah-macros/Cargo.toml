@@ -1,6 +1,6 @@
 [package]
 name = "jarrah-macros"
-description = "#[derive(Script)] for the jarrah scripting language"
+description = "#[derive(Script)] for the Jarrah scripting language"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

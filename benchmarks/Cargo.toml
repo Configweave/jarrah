@@ -1,6 +1,6 @@
 [package]
 name = "jarrah-benchmarks"
-description = "Microbenchmarks: jarrah vs Lua (mlua), Rhai, Rune (PRD §10 M7)"
+description = "Microbenchmarks: Jarrah vs Lua (mlua), Rhai, Rune (PRD §10 M7)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

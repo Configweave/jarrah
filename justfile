@@ -114,10 +114,12 @@ bench-run:
 
 # ------------------------------------------------------------------ docs
 
-# The docs site + jarrah wskill are authored in wdoc and rendered by the `wcl`
-# CLI (install: https://wcl.dev). These recipes need `wcl` on PATH.
+# The docs site + Jarrah wskill are authored in wdoc and rendered by the `wcl`
+# CLI (install: https://wcl.dev). These recipes need `wcl` v0.33.2-alpha on
+# PATH, a tag of https://github.com/wiltaylor/wcl. Later versions do not fit:
+# they have no `wdoc skill`, and they give type errors for these documents.
 
-# Serve the docs site with live reload (/ = landing, /wskills/wscript/ = reference)
+# Serve the docs site with live reload (/ = landing, /wskills/jarrah/ = reference)
 [group('docs')]
 docs-serve *ARGS:
 	wcl wdoc serve docs/main.wcl {{ARGS}}
@@ -127,16 +129,16 @@ docs-serve *ARGS:
 docs-build *ARGS:
 	wcl wdoc build docs/main.wcl --out docs/_site {{ARGS}}
 
-# Build the jarrah skill into .claude/skills/wscript/ (committed) from the jarrah wskill
+# Build the Jarrah skill into .claude/skills/jarrah/ (committed) from the Jarrah wskill
 [group('docs')]
 skill-build *ARGS:
-	wcl wdoc skill docs/wskills/wscript/wdoc/skill/main.wcl --out .claude/skills/wscript {{ARGS}}
+	wcl wdoc skill docs/wskills/jarrah/wdoc/skill/main.wcl --out .claude/skills/jarrah {{ARGS}}
 
 # Validate the wskill model and every projection template
 [group('docs')]
 wskill-check:
-	wcl check docs/wskills/wscript/wskill.wcl
-	wcl check docs/wskills/wscript/wdoc/book/main.wcl
-	wcl check docs/wskills/wscript/wdoc/skill/main.wcl
-	@[ ! -f docs/wskills/wscript/wdoc/presentation/main.wcl ] || wcl check docs/wskills/wscript/wdoc/presentation/main.wcl
-	@[ ! -f docs/wskills/wscript/wdoc/training/main.wcl ] || wcl check docs/wskills/wscript/wdoc/training/main.wcl
+	wcl check docs/wskills/jarrah/wskill.wcl
+	wcl check docs/wskills/jarrah/wdoc/book/main.wcl
+	wcl check docs/wskills/jarrah/wdoc/skill/main.wcl
+	@[ ! -f docs/wskills/jarrah/wdoc/presentation/main.wcl ] || wcl check docs/wskills/jarrah/wdoc/presentation/main.wcl
+	@[ ! -f docs/wskills/jarrah/wdoc/training/main.wcl ] || wcl check docs/wskills/jarrah/wdoc/training/main.wcl
