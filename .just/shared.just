@@ -27,7 +27,7 @@ workspace-test: require-cargo
 # Run one jarrah example script by name (see examples/)
 [group('run')]
 example-run name: require-cargo
-	cargo run -q -p jarrah-cli -- run examples/{{name}}.wscript
+	cargo run -q -p jarrah-cli -- run examples/{{name}}.jrh
 
 # Run the embedded host-app example (Rust embedding gate)
 [group('run')]

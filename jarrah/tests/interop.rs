@@ -774,7 +774,7 @@ impl jarrah::SourceResolver for MemResolver {
         spec: jarrah::ImportSpec,
     ) -> Result<jarrah::ResolvedSource, String> {
         let key = match spec {
-            jarrah::ImportSpec::Name(n) => format!("{n}.wscript"),
+            jarrah::ImportSpec::Name(n) => format!("{n}.jrh"),
             jarrah::ImportSpec::Path(p) => p.trim_start_matches("./").to_string(),
         };
         match self.0.get(key.as_str()) {
@@ -793,12 +793,12 @@ fn multi_file_imports_compile_to_one_unit() {
     let resolver = MemResolver(
         [
             (
-                "helpers.wscript",
+                "helpers.jrh",
                 "fn double(x: int) -> int { x * 2 }\n\
                  fn best[T: Ord](a: T, b: T) -> T { if a > b { a } else { b } }",
             ),
             (
-                "sub/geo.wscript",
+                "sub/geo.jrh",
                 "struct Pt { x: int, y: int }\n\
                  fn origin() -> Pt { Pt { x: 3, y: 4 } }\n\
                  fn manhattan(p: Pt) -> int { p.x + p.y }",
@@ -809,10 +809,10 @@ fn multi_file_imports_compile_to_one_unit() {
     let ctx = Context::new();
     let compiled = ctx
         .compile_entry(
-            "main.wscript",
+            "main.jrh",
             "use helpers\n\
              use helpers::double\n\
-             use \"./sub/geo.wscript\" as geo\n\
+             use \"./sub/geo.jrh\" as geo\n\
              fn main() -> int {\n\
                  helpers::double(2) + double(3) + helpers::best(1, 9) + geo::manhattan(geo::origin())\n\
              }",
@@ -832,24 +832,24 @@ fn multi_file_cycles_and_diamond_work() {
     let resolver = MemResolver(
         [
             (
-                "a.wscript",
+                "a.jrh",
                 "use b\nuse shared\n\
                  fn is_even(n: int) -> bool { if n == 0 { true } else { b::is_odd(n - 1) } }\n\
                  fn tag() -> string { shared::name() }",
             ),
             (
-                "b.wscript",
+                "b.jrh",
                 "use a\nuse shared\n\
                  fn is_odd(n: int) -> bool { if n == 0 { false } else { a::is_even(n - 1) } }",
             ),
-            ("shared.wscript", "fn name() -> string { \"shared\" }"),
+            ("shared.jrh", "fn name() -> string { \"shared\" }"),
         ]
         .into(),
     );
     let ctx = Context::new();
     let compiled = ctx
         .compile_entry(
-            "main.wscript",
+            "main.jrh",
             "use a\n\
              fn main() -> bool { a::is_even(10) }",
             &resolver,
@@ -865,11 +865,11 @@ fn multi_file_cycles_and_diamond_work() {
 #[test]
 fn multi_file_errors_point_at_the_right_file() {
     let resolver =
-        MemResolver([("helpers.wscript", "fn broken() -> int { \"not an int\" }")].into());
+        MemResolver([("helpers.jrh", "fn broken() -> int { \"not an int\" }")].into());
     let ctx = Context::new();
     let failure = ctx
         .compile_entry(
-            "main.wscript",
+            "main.jrh",
             "use helpers\nfn main() -> int { helpers::broken() }",
             &resolver,
         )
@@ -880,12 +880,12 @@ fn multi_file_errors_point_at_the_right_file() {
         .iter()
         .find(|d| d.code == "E0220")
         .expect("type error expected");
-    // The error's span lands in helpers.wscript per the source map.
+    // The error's span lands in helpers.jrh per the source map.
     let (file, _) = failure
         .source_map
         .local(type_err.span.lo)
         .expect("span is in some file");
-    assert_eq!(file.path, "helpers.wscript");
+    assert_eq!(file.path, "helpers.jrh");
 }
 
 /// Derive validation runs once for the whole program, after the per-file
@@ -894,11 +894,11 @@ fn multi_file_errors_point_at_the_right_file() {
 #[test]
 fn multi_file_derive_error_points_at_the_declaration() {
     const BAD: &str = "#[derive(Eq)]\nstruct Bad { f: fn(int) -> int }\nfn make() -> Bad { Bad { f: |x: int| -> int { x } } }";
-    let resolver = MemResolver([("bad.wscript", BAD), ("last.wscript", "fn noop() {}")].into());
+    let resolver = MemResolver([("bad.jrh", BAD), ("last.jrh", "fn noop() {}")].into());
     let ctx = Context::new();
     let failure = ctx
         .compile_entry(
-            "main.wscript",
+            "main.jrh",
             "use bad\nuse last\nfn main() { last::noop() }",
             &resolver,
         )
@@ -913,7 +913,7 @@ fn multi_file_derive_error_points_at_the_declaration() {
         .source_map
         .local(derive_err.span.lo)
         .expect("span is in some file");
-    assert_eq!(file.path, "bad.wscript");
+    assert_eq!(file.path, "bad.jrh");
     // The caret is on the type's name, not on the first byte of the file.
     assert_eq!(offset as usize, BAD.find("Bad").unwrap());
 }
@@ -924,8 +924,8 @@ fn missing_path_import_is_reported() {
     let ctx = Context::new();
     let failure = ctx
         .compile_entry(
-            "main.wscript",
-            "use \"./nope.wscript\"\nfn main() {}",
+            "main.jrh",
+            "use \"./nope.jrh\"\nfn main() {}",
             &resolver,
         )
         .err()

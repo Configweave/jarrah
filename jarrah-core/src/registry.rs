@@ -54,7 +54,7 @@ impl HostFnDecl {
     /// Declared parameter names, or `None` when the host declared none.
     pub fn param_names(&self) -> Option<&[String]> {
         // `params` is either empty or one name per parameter: registration
-        // asserts it (`Module::merge_into`) and the `.wscripti` loader
+        // asserts it (`Module::merge_into`) and the `.jrhi` loader
         // reads both from the same declaration. So the only case here is
         // "nothing was declared".
         (!self.params.is_empty()).then_some(&self.params[..])

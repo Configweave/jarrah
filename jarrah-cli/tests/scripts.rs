@@ -1,4 +1,4 @@
-//! VM behaviour tests written *in jarrah* (PRD §11): every `.wscript`
+//! VM behaviour tests written *in jarrah* (PRD §11): every `.jrh`
 //! file under `tests/scripts/` (workspace root), asserted against
 //! directives embedded in the script:
 //!
@@ -37,7 +37,7 @@ fn script_path(name: &str) -> PathBuf {
         .parent()
         .unwrap()
         .join("tests/scripts")
-        .join(format!("{name}.wscript"))
+        .join(format!("{name}.jrh"))
 }
 
 #[derive(Default)]
@@ -151,7 +151,7 @@ fn binary_maps_outcomes_to_exit_codes() {
     assert!(String::from_utf8_lossy(&version.stdout).starts_with("jarrah "));
 
     let missing = Command::new(bin)
-        .args(["run", "does-not-exist.wscript"])
+        .args(["run", "does-not-exist.jrh"])
         .output()
         .expect("spawn");
     assert_eq!(missing.status.code(), Some(1));

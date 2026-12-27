@@ -362,7 +362,7 @@ mod tests {
 
     #[test]
     fn file_idx_finds_the_only_file() {
-        let map = SourceMap::single("a.wscript", 10);
+        let map = SourceMap::single("a.jrh", 10);
         assert_eq!(file_idx(&map, 0), Some(0));
         assert_eq!(file_idx(&map, 10), Some(0));
         assert_eq!(file_idx(&map, 11), None, "past the end");
@@ -405,7 +405,7 @@ mod tests {
         let diag = Diagnostic::error("E0001", Span::new(3, 7), "something went wrong")
             .with_help("try the other thing");
         let mut buf: Vec<u8> = Vec::new();
-        Renderer::plain(&mut buf).render("t.wscript", src, std::slice::from_ref(&diag));
+        Renderer::plain(&mut buf).render("t.jrh", src, std::slice::from_ref(&diag));
 
         let text = String::from_utf8(buf).expect("utf-8");
         assert!(text.contains("E0001"), "{text}");
@@ -423,7 +423,7 @@ mod tests {
     fn help_falls_back_to_the_default_table() {
         let diag = Diagnostic::error("E0001", Span::new(0, 1), "unterminated block comment");
         let mut buf: Vec<u8> = Vec::new();
-        Renderer::plain(&mut buf).render("t.wscript", "/*", std::slice::from_ref(&diag));
+        Renderer::plain(&mut buf).render("t.jrh", "/*", std::slice::from_ref(&diag));
         let text = String::from_utf8(buf).unwrap();
         assert!(text.contains("close the comment"), "{text}");
     }

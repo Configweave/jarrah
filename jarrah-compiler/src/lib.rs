@@ -4,10 +4,10 @@
 pub mod ast;
 pub mod check;
 pub mod emit;
+pub mod jrhi;
 pub mod lexer;
 pub mod parser;
 pub mod token;
-pub mod wscripti;
 
 use jarrah_core::bytecode::CompiledUnit;
 use jarrah_core::diag::{Diagnostic, Severity};
@@ -40,7 +40,7 @@ pub enum ImportSpec<'a> {
     /// `use helpers` (bare name; only consulted when no registered host
     /// module has the name).
     Name(&'a str),
-    /// `use "./helpers.wscript"` (explicit path, relative to the
+    /// `use "./helpers.jrh"` (explicit path, relative to the
     /// importing file).
     Path(&'a str),
 }
@@ -220,7 +220,7 @@ struct LoadedFile {
 }
 
 /// Compile a script that may import other script files (`use helpers` /
-/// `use "./sub/x.wscript" as x`). The whole import graph is compiled
+/// `use "./sub/x.jrh" as x`). The whole import graph is compiled
 /// into ONE merged unit: spans live in a global address space described
 /// by `unit.source_map`, and no call leaves the unit. Cycles between
 /// files are allowed (no top-level statements ⇒ no initialization

@@ -32,13 +32,13 @@ pub enum Item {
     Impl(ImplDecl),
     /// `units Duration: int { ns = 1, ms = 1_000_000 }`
     Units(UnitsDecl),
-    /// `mod name { ... }` — interface files (`.wscripti`) only.
+    /// `mod name { ... }` — interface files (`.jrhi`) only.
     Mod(ModDecl),
-    /// `const NAME: type` — interface files (`.wscripti`) only.
+    /// `const NAME: type` — interface files (`.jrhi`) only.
     Const(ConstDecl),
 }
 
-/// A module declaration block, valid only in `.wscripti` interface files
+/// A module declaration block, valid only in `.jrhi` interface files
 /// (PRD §9.1); the checker rejects it in scripts.
 #[derive(Debug)]
 pub struct ModDecl {
@@ -52,7 +52,7 @@ pub struct ModDecl {
 pub struct ConstDecl {
     pub name: Ident,
     pub ty: TypeExpr,
-    /// `= 16` — the value. `const` items exist only in `.wscripti`
+    /// `= 16` — the value. `const` items exist only in `.jrhi`
     /// interface files, where the value is what the host registered and
     /// therefore what `jarrah check` must fold; `None` means the
     /// declaration omitted it, which the loader reports.
@@ -65,10 +65,10 @@ pub struct ConstDecl {
 #[derive(Debug)]
 pub struct UseDecl {
     /// Module name as referenced in the script — for the path form
-    /// (`use "./x.wscript" as y`) this is the alias (or the file stem).
+    /// (`use "./x.jrh" as y`) this is the alias (or the file stem).
     pub module: Ident,
     pub item: Option<Ident>,
-    /// `use "./helpers.wscript" [as name]` — an explicit script-file
+    /// `use "./helpers.jrh" [as name]` — an explicit script-file
     /// import; `None` for the bare `use name` form (host module first,
     /// then sibling/`src_roots` file resolution).
     pub path_lit: Option<String>,
@@ -84,7 +84,7 @@ pub struct FnDecl {
     pub params: Vec<Param>,
     pub ret: Option<TypeExpr>,
     pub body: Block,
-    /// `false` for bodyless declarations (`.wscripti` interface files only).
+    /// `false` for bodyless declarations (`.jrhi` interface files only).
     pub has_body: bool,
     pub doc: Option<String>,
     pub span: Span,

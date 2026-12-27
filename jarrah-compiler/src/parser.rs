@@ -663,7 +663,7 @@ impl Parser {
 
     fn use_decl(&mut self) -> Option<UseDecl> {
         let kw = self.bump().span;
-        // Path form: `use "./helpers.wscript" [as name]`.
+        // Path form: `use "./helpers.jrh" [as name]`.
         if let TokenKind::Str(p) = self.kind() {
             let p = p.clone();
             let path_span = self.bump().span;
@@ -748,7 +748,7 @@ impl Parser {
             ret = Some(self.type_expr());
         }
         let sig_span = kw.to(self.prev_span());
-        // Bodyless declarations are the `.wscripti` interface form (PRD §9.1);
+        // Bodyless declarations are the `.jrhi` interface form (PRD §9.1);
         // the checker rejects them in scripts.
         if self.peek_through_newlines() != &TokenKind::LBrace {
             let id = self.id();

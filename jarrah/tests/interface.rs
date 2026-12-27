@@ -1,5 +1,5 @@
 //! Declared parameter names (issue #22) surviving from registration into
-//! the generated `.wscripti` interface — the text the LSP and
+//! the generated `.jrhi` interface — the text the LSP and
 //! `jarrah check` read, and the only place a host can say that `atan2`
 //! takes `(y, x)` and not `(x, y)`.
 
@@ -52,7 +52,7 @@ fn undeclared_parameters_stay_positional() {
 }
 
 // The emit → load → emit round trip these names take is asserted in
-// `jarrah-cli/tests/wscripti_gen.rs`, over the whole standard library.
+// `jarrah-cli/tests/jrhi_gen.rs`, over the whole standard library.
 
 #[test]
 #[should_panic(expected = "declares 3 parameter name(s) but takes 2")]

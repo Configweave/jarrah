@@ -413,7 +413,7 @@ impl Index {
     /// it completes the same way.
     fn use_decl(&mut self, u: &ast::UseDecl) {
         if u.path_lit.is_some() {
-            // `use "./x.wscript" as y` — a file, not a module namespace.
+            // `use "./x.jrh" as y` — a file, not a module namespace.
             return;
         }
         self.paths.push(u.module.span, Vec::new());
@@ -761,7 +761,7 @@ impl<'a> Editor<'a> {
     /// The type a written type name denotes.
     ///
     /// The primitives come from [`resolve::primitive_named`], the same
-    /// list the checker and the `.wscripti` loader resolve against.
+    /// list the checker and the `.jrhi` loader resolve against.
     /// Unlike them, a bare trait name answers `dyn Trait` rather than an
     /// error: this is asked of a name already written — in an `impl` head
     /// or a `dyn` annotation — and the question is what it denotes, not
@@ -810,7 +810,7 @@ pub struct Symbol<'a> {
     /// Where it is defined within this compilation (goto-definition).
     pub def_span: Option<Span>,
     /// The host registration it names, if any. Its declaration lives in a
-    /// `.wscripti` interface, which only the caller knows how to locate.
+    /// `.jrhi` interface, which only the caller knows how to locate.
     pub host: Option<HostRef<'a>>,
 }
 

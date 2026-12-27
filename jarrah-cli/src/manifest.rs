@@ -1,17 +1,17 @@
-//! `wscript.toml` — the small project manifest (PRD §9.1). It lists `.wscripti`
+//! `jarrah.toml` — the small project manifest (PRD §9.1). It lists `.jrhi`
 //! interface files (paths relative to the manifest); `jarrah check` and the
 //! LSP honor it so scripts typecheck against host APIs.
 //!
 //! ```toml
-//! # wscript.toml
-//! interfaces = ["api.wscripti"]
+//! # jarrah.toml
+//! interfaces = ["api.jrhi"]
 //! src_roots = ["scripts"]        # `use name` script-import search dirs
 //! ```
 
 use std::path::{Path, PathBuf};
 
 use jarrah::Session;
-use jarrah_compiler::wscripti::WscriptiIndex;
+use jarrah_compiler::jrhi::JrhiIndex;
 
 #[derive(Clone)]
 pub struct Manifest {
@@ -21,7 +21,7 @@ pub struct Manifest {
     pub src_roots: Vec<PathBuf>,
 }
 
-/// Walk up from `start` looking for `wscript.toml`.
+/// Walk up from `start` looking for `jarrah.toml`.
 pub fn find(start: &Path) -> Option<Manifest> {
     let mut dir = if start.is_dir() {
         start.to_path_buf()
@@ -33,7 +33,7 @@ pub fn find(start: &Path) -> Option<Manifest> {
     }
     let mut dir = dir.canonicalize().ok()?;
     loop {
-        let candidate = dir.join("wscript.toml");
+        let candidate = dir.join("jarrah.toml");
         if candidate.is_file() {
             return parse(&candidate);
         }
@@ -86,7 +86,7 @@ fn parse(path: &Path) -> Option<Manifest> {
 /// The two modes differ in exactly one deliberate way: which host the
 /// script is checked against. Running means the CLI's own stdlib is the
 /// host, so that is the registry. Checking means the *declared* host is,
-/// so a manifest's `.wscripti` interfaces replace the stdlib rather than
+/// so a manifest's `.jrhi` interfaces replace the stdlib rather than
 /// layering over it — otherwise a same-named CLI module would shadow the
 /// embedder's and mis-check real scripts (ADR-0002).
 ///
@@ -103,7 +103,7 @@ pub enum Mode {
 }
 
 /// A jarrah project as the CLI sees it: a [`Session`] to compile with,
-/// plus the `.wscripti` indexes that let the language server jump to a
+/// plus the `.jrhi` indexes that let the language server jump to a
 /// host declaration.
 ///
 /// Cheap to clone — the session is two `Arc`s and the indexes are a
@@ -111,7 +111,7 @@ pub enum Mode {
 #[derive(Clone)]
 pub struct Project {
     pub session: Session,
-    pub interfaces: Vec<(PathBuf, WscriptiIndex)>,
+    pub interfaces: Vec<(PathBuf, JrhiIndex)>,
 }
 
 /// Build the project containing `entry`, in `mode`.
@@ -122,9 +122,9 @@ pub struct Project {
 /// choosing the registry and wiring `src_roots` happen together or not
 /// at all.
 ///
-/// With no `wscript.toml` above `entry`, both modes fall back to the
+/// With no `jarrah.toml` above `entry`, both modes fall back to the
 /// stdlib and filesystem-relative imports — the behaviour of a bare
-/// `jarrah run foo.wscript`.
+/// `jarrah run foo.jrh`.
 pub fn project_for(entry: &Path, mode: Mode) -> Project {
     let manifest = find(entry);
     let src_roots = manifest
@@ -162,12 +162,12 @@ pub fn project_for(entry: &Path, mode: Mode) -> Project {
 pub fn load_interfaces(
     manifest: &Manifest,
     reg: &mut jarrah::Registry,
-) -> Vec<(PathBuf, WscriptiIndex)> {
+) -> Vec<(PathBuf, JrhiIndex)> {
     let mut indexes = Vec::new();
     for path in &manifest.interfaces {
         match std::fs::read_to_string(path) {
             Ok(text) => {
-                let (diags, index) = jarrah_compiler::wscripti::load(&text, reg);
+                let (diags, index) = jarrah_compiler::jrhi::load(&text, reg);
                 for d in diags {
                     eprintln!("warning: {}: [{}] {}", path.display(), d.code, d.message);
                 }

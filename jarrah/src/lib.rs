@@ -141,7 +141,7 @@ impl Context {
     }
 
     /// Build a context from an already-assembled registry (used by tools
-    /// that merge `.wscripti` interface registrations).
+    /// that merge `.jrhi` interface registrations).
     pub fn from_registry(registry: Registry) -> Context {
         Context {
             registry: Arc::new(registry),
@@ -149,11 +149,11 @@ impl Context {
     }
 
     /// Render every registered module / function / type / const signature
-    /// as a `.wscripti` interface file (PRD §9.1) — a textual, human-readable
+    /// as a `.jrhi` interface file (PRD §9.1) — a textual, human-readable
     /// subset of jarrah syntax (declarations only), consumed by the LSP and
-    /// `jarrah check` via `wscript.toml`. Think `.d.ts`.
+    /// `jarrah check` via `jarrah.toml`. Think `.d.ts`.
     pub fn interface_text(&self) -> String {
-        jarrah_compiler::wscripti::render(&self.registry)
+        jarrah_compiler::jrhi::render(&self.registry)
     }
 
     /// Write the interface to a file (PRD §9.1 / Appendix B).
@@ -179,7 +179,7 @@ impl Context {
     }
 
     /// Compile a script that may import other script files (`use helpers`
-    /// / `use "./x.wscript" as x`), resolved through `resolver` — use
+    /// / `use "./x.jrh" as x`), resolved through `resolver` — use
     /// [`FsResolver`] for filesystem imports below the entry file's directory.
     /// The whole import graph becomes ONE unit (see `unit.source_map`
     /// and the returned per-file sources for diagnostics rendering).
@@ -201,10 +201,10 @@ impl Context {
 /// It **reads the disk**, but only script files below the directory of the
 /// entry file or below a source root. The canonical path counts, so `..`,
 /// an absolute path or a symbolic link does not lead out. A script file ends
-/// in `.wscript`, or has the ending of the entry file.
+/// in `.jrh`, or has the ending of the entry file.
 pub struct FsResolver {
     /// Extra directories searched (after the importing file's own
-    /// directory) for `use name` imports — `wscript.toml`'s `src_roots`.
+    /// directory) for `use name` imports — `jarrah.toml`'s `src_roots`.
     /// A path import may name a file below them too.
     pub roots: Vec<std::path::PathBuf>,
 }
@@ -241,21 +241,21 @@ impl jarrah_compiler::SourceResolver for FsResolver {
         let entry_ext = Path::new(entry).extension();
         let is_script = |p: &Path| {
             p.extension()
-                .is_some_and(|ext| ext == "wscript" || Some(ext) == entry_ext)
+                .is_some_and(|ext| ext == "jrh" || Some(ext) == entry_ext)
         };
         let from_dir = parent_dir(from);
         let candidates: Vec<PathBuf> = match &spec {
             jarrah_compiler::ImportSpec::Path(p) => {
                 if !is_script(Path::new(p)) {
                     return Err(
-                        "a script file ends in `.wscript`, or in the ending of the entry file"
+                        "a script file ends in `.jrh`, or in the ending of the entry file"
                             .to_string(),
                     );
                 }
                 vec![from_dir.join(p)]
             }
             jarrah_compiler::ImportSpec::Name(n) => {
-                let file = format!("{n}.wscript");
+                let file = format!("{n}.jrh");
                 std::iter::once(from_dir.to_path_buf())
                     .chain(self.roots.iter().cloned())
                     .map(|d| d.join(&file))

@@ -28,7 +28,7 @@ use crate::diag_render;
 use crate::manifest::Project;
 
 /// The entry path a repl line is compiled under. Imports resolve relative
-/// to it, so `use "./helpers.wscript"` means what it does in a shell.
+/// to it, so `use "./helpers.jrh"` means what it does in a shell.
 const ENTRY: &str = "<repl>";
 
 pub fn run(project: Project) -> ExitCode {

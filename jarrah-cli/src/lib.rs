@@ -110,7 +110,7 @@ pub fn cmd_check(path: &str) -> ExitCode {
         Ok(s) => s,
         Err(c) => return c,
     };
-    // `jarrah check` honors wscript.toml's .wscripti interfaces — that
+    // `jarrah check` honors jarrah.toml's .jrhi interfaces — that
     // is what `Mode::Check` means (PRD §8/§9.1, ADR-0002).
     let session = project_for(Path::new(path), Mode::Check).session;
     let mut err = Renderer::stderr();

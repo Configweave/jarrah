@@ -161,7 +161,7 @@ pub static CODES: &[RegisteredCode] = &[
     ),
     covered(
         "E0103",
-        "supported attributes: #[derive(...)] (and #[opaque] in .wscripti files)",
+        "supported attributes: #[derive(...)] (and #[opaque] in .jrhi files)",
     ),
     covered(
         "E0104",
@@ -218,7 +218,7 @@ pub static CODES: &[RegisteredCode] = &[
     ),
     covered(
         "E0201",
-        "check the module's .wscripti interface for its items",
+        "check the module's .jrhi interface for its items",
     ),
     covered(
         "E0202",
@@ -422,7 +422,7 @@ pub static CODES: &[RegisteredCode] = &[
     // ------------------------------------------------------ interface
     covered(
         "E0270",
-        "this form belongs to .wscripti interface files, not scripts",
+        "this form belongs to .jrhi interface files, not scripts",
     ),
     covered(
         "E0271",

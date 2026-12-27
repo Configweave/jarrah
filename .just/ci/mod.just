@@ -1,5 +1,5 @@
 # just runs a module's recipes from the module's own directory, which would
-# break every repo-root-relative path in the gate (`examples/*.wscript`). Point
+# break every repo-root-relative path in the gate (`examples/*.jrh`). Point
 # them back at the repo root. The path is relative to this file, and must be a
 # literal — `set` cannot call `justfile_directory()`.
 set working-directory := '../..'
