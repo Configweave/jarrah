@@ -25,7 +25,7 @@ fn main() -> int {
     let p = Player { name: "wil", hp: 100 }
     let alias = p                  // reference semantics: same object
     alias.take_damage(30)
-    fs::write("game.log", fmt("hp: {}", p.hp))?   // p.hp == 70
+    fs::write("game.log", fmt("hp: {}", p.hp)).unwrap()   // p.hp == 70
     0
 }
 ```
