@@ -1,6 +1,6 @@
 [package]
 name = "jarrah-vm"
-description = "jarrah register-based virtual machine"
+description = "Jarrah register-based virtual machine"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

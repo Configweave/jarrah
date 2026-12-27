@@ -1,6 +1,6 @@
 [package]
 name = "jarrah-cli"
-description = "jarrah command-line interface: run, check, repl, lsp"
+description = "Jarrah command-line interface: run, check, repl, lsp"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

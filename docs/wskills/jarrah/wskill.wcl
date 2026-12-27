@@ -1,0 +1,123 @@
+// Jarrah — wskill root document.
+//
+// A complete reference for the Jarrah scripting language, its standard library,
+// the `jarrah` command-line interface, and the Rust embedding API. `wcl check
+// wskill.wcl` validates the whole model; the wdoc template sets in wdoc/ project it
+// into the four declared views (see the `artifact` blocks below).
+
+import <wdoc.wcl>
+import "./schema/base.wcl"
+import "./schema/extensions.wcl"
+import "./schema/presentation.wcl"      // opt-in: the overview deck view
+import "./schema/training.wcl"          // opt-in: the tutorial-series view
+
+// Data — split into per-type folders (concept / entity / fact / process), each
+// exposing a main.wcl; data/main.wcl aggregates them all, plus glossary, examples
+// and the curated index navigation.
+import "./data/main.wcl"
+import "./data/presentation/main.wcl"
+import "./data/training/main.wcl"
+
+schema_version = "1.3.0"
+
+topic jarrah {
+  name    = "Jarrah"
+  summary = "An embeddable, statically typed, Rust-flavored scripting language: bytecode-compiled, register-VM, with first-class Rust interop and reference-counted (no borrow-checker) semantics."
+  version = "0.2.0"
+  description = <<END
+Jarrah is a statically typed scripting language that embeds in Rust applications
+the way Lua embeds in C programs. It compiles to bytecode and runs on a
+register-based VM. The syntax is Rust with the borrow checker and lifetimes
+subtracted: structs, enums, traits (static and `dyn` dispatch), exhaustive
+`match`, `Option`/`Result` with `?`, generic functions (type-erased), string
+interpolation, multi-file scripts, and derives. Memory is pure reference counting
+(cycles leak; `weak[T]` is provided), so aliased mutation is free — the Lua/Python
+mental model. Its defining trait is **compile-time type safety across the host
+boundary**: exposing Rust functions and types is one `#[derive(Script)]` and one
+registration call, and misuse of a host API is a *compile* error in the script, not
+a runtime fault. The `jarrah` CLI runs, checks, REPLs and language-servers scripts;
+the stdlib (math, fs, process, time, regex, json/toml/xml) is capability-style and
+feature-gated.
+END
+  tags = ["jarrah", "scripting", "language", "rust", "embedding", "bytecode", "vm"]
+  created    = "2026-06-22"
+  updated    = "2026-07-10"
+  maintainer = "Wil Taylor"
+  maintainer_entity = wil_taylor
+}
+
+// Skill-projection config (→ SKILL.md frontmatter). No bundled artifacts.
+wcl.wskill::skill {
+  // Trigger-tuned description for the Jarrah reference skill.
+  description = "Reference and processes for Jarrah — an embeddable, statically typed, Rust-flavored scripting language: bytecode-compiled, register-VM, with first-class Rust interop and reference-counted (no borrow-checker) semantics. Use when writing, checking, running or embedding Jarrah, or answering questions about its language, standard library, the `jarrah` CLI, or the Rust embedding API."
+  // Pre-approve the tools the lookup workflows lean on (jarrah/just via Bash; reference pages via Read).
+  allowed_tools = ["Bash", "Read"]
+  summary {
+    overview = [
+      "Jarrah is an embeddable, statically typed, Rust-flavored scripting language. This skill captures its full reference as data — the language, the standard library, the `jarrah` CLI, and the Rust embedding API — projected from one model.",
+    ]
+  }
+  skill_param "$ARGUMENTS" {
+    description = "The Jarrah topic, stdlib function, CLI subcommand, or embedding API to look up."
+    value       = "Take it from the user's request — e.g. the language feature, method, module, or `jarrah` subcommand they asked about. If empty, summarise the reference and ask what they need."
+  }
+  skill_param "$1" {
+    description = "Optional area to scope the answer to: `language`, `stdlib`, `cli`, or `embedding`."
+    value       = "Infer from the question; default to searching all areas when unset."
+  }
+  skill_boundary {
+    always = ["Cite the exact reference page when answering.", "Prefer the documented language/stdlib/CLI form over guesses.", "Match Jarrah syntax exactly — no implicit numeric conversion, no truthiness, `self` is by reference (no `&`), map literals are `#{...}`, closures are `|x| ...`."]
+    ask    = ["Before running a script that touches the filesystem (`fs`) or spawns processes (`process`)."]
+    never  = ["Invent stdlib functions, methods, CLI flags, or syntax that aren't in the reference.", "Suggest unsupported features (borrow checker/`&`/lifetimes, generic structs/enums/traits, bitwise ops, exceptions, async, threads sharing values, format specs inside interpolation holes) as if they exist."]
+  }
+}
+
+// ---- Artifacts — the views this wskill ships ----
+
+artifact book     { kind = :book      entry = "wdoc/book/main.wcl"   output = "out/book" }
+artifact ai_skill { kind = :ai_skill  entry = "wdoc/skill/main.wcl"  output = "out/skill" }
+artifact slides   { kind = :presentation  entry = "wdoc/presentation/main.wcl"  output = "out/presentation"  summary = "Jarrah in a nutshell — an overview deck." }
+artifact training { kind = :training      entry = "wdoc/training/main.wcl"      output = "out/training"      summary = "Learn Jarrah — a hands-on lesson series." }
+
+// ---- Sources (update-workflow metadata only) ----
+
+source jarrah_repo {
+  kind         = "repo"
+  locator      = "https://github.com/Configweave/wscript"
+  covers       = "Source of truth for Jarrah: the workspace crates (compiler, vm, std, macros, cli) and the examples/ scripts."
+  last_checked = "2026-07-10"
+  reflects_version = "0.2.0"
+}
+
+source jarrah_prd {
+  kind         = "docs"
+  locator      = "docs/PRD.md"
+  covers       = "The product requirements document — the authoritative source for language design, scope, and the M1-M7 milestones. Post-v1 features (interpolation, generics, imports, callbacks, fuel) are documented from the code, not the PRD."
+  last_checked = "2026-07-10"
+  reflects_version = "0.2.0"
+}
+
+source jarrah_docs {
+  kind         = "docs"
+  locator      = "docs"
+  covers       = "The wdoc-authored docs: the landing site (main.wcl + pages/) and this wskill (docs/wskills/jarrah) — the language/stdlib/embedding reference now lives here, plus the generated .jrhi interface (jarrah-std/jrhi/std.jrhi)."
+  last_checked = "2026-07-10"
+  reflects_version = "0.2.0"
+}
+
+source jarrah_cli {
+  kind         = "cli"
+  locator      = "jarrah --help"
+  covers       = "Subcommand help text for run / check / repl / lsp."
+  last_checked = "2026-07-10"
+  reflects_version = "0.2.0"
+}
+
+// ---- Cross-references to other wskills ----
+
+wskill_ref wcl {
+  name     = "wcl"
+  relation = "wcl is a sibling project — a typed configuration & schema language by the same author; Jarrah's docs site is built with wcl's wdoc"
+  status   = "exists"
+  url      = "https://wcl.dev"
+}

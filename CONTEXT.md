@@ -1,6 +1,6 @@
 # CONTEXT
 
-The domain language of **wscript** — an embeddable, statically typed scripting
+The domain language of **Jarrah** — an embeddable, statically typed scripting
 language implemented in Rust: bytecode-compiled, register-VM, with first-class
 Rust interop and reference-counted (no borrow-checker) semantics.
 
@@ -15,7 +15,7 @@ in `docs/adr/`.
 
 ## The pipeline
 
-**Source file** — one `.wscript` file. Multi-file programs are reached by
+**Source file** — one `.jrh` file. Multi-file programs are reached by
 script-to-script `use` imports from an **entry**; all files in one compilation
 share a single span address space and a single `NodeId` counter.
 
@@ -28,7 +28,7 @@ Unique across all files in a compilation. _Avoid_: "node index" — ids are not
 positions.
 
 **Stages** — lex → parse → check → emit → run. `check` and `emit` are separate
-crates from the VM; `wscript` (the umbrella) is the embedding API.
+crates from the VM; `jarrah` (the umbrella) is the embedding API.
 
 **Delimited list** — the parser's one shape for `open`, `sep`-separated
 elements, `close`: parameter and argument lists, `struct`/`enum` bodies, list
@@ -55,7 +55,7 @@ without `emit`. What the LSP and `jarrah check` consume.
 offset, and what could be written there. Partial where the lowerings are total —
 an editor asks about positions that need not resolve. Built alongside an
 **analysis**, on the pipeline's stack. _Avoid_: bare "index" — the **host
-index** and the `.wscripti` definition index (`WscriptiIndex`) are unrelated
+index** and the `.jrhi` definition index (`JrhiIndex`) are unrelated
 tables; say which.
 
 **Editor** — the view an editor's questions are asked of: an **index**, the
@@ -68,7 +68,7 @@ answers.
 ## Compile-time model
 
 **Def** — a named, nominal definition: a struct, enum, trait or unit family
-(`DefKind`, `wscript-core/src/defs.rs:37`). Lives in the **DefTable**, keyed by
+(`DefKind`, `jarrah-core/src/defs.rs:37`). Lives in the **DefTable**, keyed by
 `DefId`. Host registrations and script declarations share one table.
 
 **Unit family** — a nominal numeric type backed by `int` or `float` whose values
@@ -76,7 +76,7 @@ are stored normalised to a **base unit** (PRD §3.10, `DefKind::Unit`). A value 
 a unit family is called a **quantity**; `DefTable::is_quantity` is the predicate.
 Each unit in the family has a **factor** (`Factor::Int` / `Factor::Float`) giving
 its conversion to the base. Quantities are zero-cost — they lower to plain
-numbers. _Avoid_: "dimension" (wscript does not model dimensional algebra —
+numbers. _Avoid_: "dimension" (Jarrah does not model dimensional algebra —
 multiplying two quantities is an error, not a new dimension); "newtype".
 
 **Prelude** — the eight functions always in scope and lowered VM-natively rather
@@ -140,11 +140,11 @@ can render mute whichever site raised it — that is how "every error explains
 itself" is enforced rather than hoped for. **Site help** (`error_help`,
 `with_help`, `ops::Msg`) wins where it exists, because it can name the type or
 argument that actually went wrong. The gates live in
-`wscript-compiler/tests/diag_codes.rs` (registry vs. source) and
+`jarrah-compiler/tests/diag_codes.rs` (registry vs. source) and
 `diag_snapshots.rs` (registry vs. corpus). _Avoid_: bare "registry" — that is
 the host-registration **Registry**, an unrelated type the same tests also use.
 
-**Interface file** (`.wscripti`) — a declaration-only file describing host
+**Interface file** (`.jrhi`) — a declaration-only file describing host
 modules, functions, consts and opaque types, so `jarrah check` and the LSP can
 typecheck against a host they cannot link. Generated from a `Registry`, consumed
 by the checker. _Avoid_: "header", "stub".
@@ -194,7 +194,7 @@ underneath — private to the label table, and no longer how the emitter reasons
 
 **Verification** — the check that a compiled unit's operands are in range: every
 register below the proto's `n_regs`, every jump inside its body, every constant /
-def / proto / vtable index within its table (`wscript-core/src/verify.rs`). It is
+def / proto / vtable index within its table (`jarrah-core/src/verify.rs`). It is
 a compile-side assertion held over the script corpus by the test suite, *not* a
 load-time gate: the VM still indexes with these operands unchecked, and an
 embedder calling `compile` pays nothing for it.
@@ -241,7 +241,7 @@ for each element that they look at.
 
 **Memory limit** — an optional number of bytes that the values of scripts may
 take (`VmConfig::memory_limit`). The VM keeps a **ledger** with an entry for each
-live object (`wscript-vm/src/memory.rs`); a **sweep** of it drops the dead ones
+live object (`jarrah-vm/src/memory.rs`); a **sweep** of it drops the dead ones
 when the sum passes the limit, and the script faults when the live ones are still
 too much.
 
@@ -304,13 +304,13 @@ and loads only script files below the entry file's directory or a source root;
 
 ## Tooling
 
-**Manifest** (`wscript.toml`) — project configuration: source roots for import
+**Manifest** (`jarrah.toml`) — project configuration: source roots for import
 resolution, and interface files to typecheck against.
 
 **Source roots** — directories an import is resolved against, and may load from.
 
 **Project** — what the CLI derives from a path on disk: the **session** to
-compile with, plus the `.wscripti` indexes for goto-definition. Built by
+compile with, plus the `.jrhi` indexes for goto-definition. Built by
 `project_for(entry, mode)`, the one place that turns a file into a configured
 compiler.
 
@@ -319,7 +319,7 @@ plus the script's arguments. `Check`: the manifest's declared interfaces instead
 of the stdlib (ADR-0002). Source roots come from the manifest in both — that is
 not a mode difference, which is why the LSP can no longer drop them.
 
-**Script suite** — the behaviour tests in `tests/scripts/*.wscript`, asserted by
+**Script suite** — the behaviour tests in `tests/scripts/*.jrh`, asserted by
 `// expect:` (stdout), `// exit:` (exit code) and `// error:` (rendered stderr)
 directives inside the fixture. Every file directly in that directory is an
 **entry**; a file that exists only to be `use`d by one of them is a **module

@@ -1,14 +1,14 @@
-# PRD: wscript — an embeddable scripting language for Rust
+# PRD: Jarrah — an embeddable scripting language for Rust
 
 **Status:** Draft v1 for implementation
-**Working name:** `wscript` (placeholder — rename is a find/replace; note "Wren" is taken by an existing embeddable language)
+**Name:** Jarrah (`jarrah` for the program and the crates)
 **Target:** Rust workspace, implemented incrementally per the milestones in §10
 
 ---
 
 ## 1. Summary
 
-wscript is a statically typed, Rust-flavored scripting language designed to be embedded in Rust applications, occupying the niche Lua occupies for C programs. It compiles to bytecode and runs on a register-based VM. Its differentiating features over Lua/Rhai/Rune:
+Jarrah is a statically typed, Rust-flavored scripting language designed to be embedded in Rust applications, occupying the niche Lua occupies for C programs. It compiles to bytecode and runs on a register-based VM. Its differentiating features over Lua/Rhai/Rune:
 
 1. **Static typing with inference** — type errors, including misuse of *host-registered* APIs, are caught at script compile time, not at runtime.
 2. **First-class Rust interop** — exposing host functions and types is one derive and one registration call, with plain Rust signatures and no manual value wrangling.
@@ -36,20 +36,20 @@ Scripting layer for the author's Rust tools (terminal multiplexer, editor, task 
 Cargo workspace:
 
 ```
-wscript/            # umbrella crate: embedding API, re-exports compiler+vm+std
-wscript-compiler/   # lexer, parser, AST, type checker, bytecode emitter
-wscript-vm/         # register-based VM, value model, Rc runtime
-wscript-std/        # stdlib modules, individually feature-gated
-wscript-cli/        # binary: run, check, repl, lsp subcommands
+jarrah/            # umbrella crate: embedding API, re-exports compiler+vm+std
+jarrah-compiler/   # lexer, parser, AST, type checker, bytecode emitter
+jarrah-vm/         # register-based VM, value model, Rc runtime
+jarrah-std/        # stdlib modules, individually feature-gated
+jarrah-cli/        # binary: run, check, repl, lsp subcommands
 ```
 
-Dependency direction: `wscript-cli → wscript → {wscript-compiler, wscript-vm, wscript-std}`. The compiler and VM share a `wscript-core`-style set of common types (bytecode format, type representations, constants) — either a small shared crate or a module re-exported from `wscript-compiler`; implementer's choice, but the VM must not depend on the parser.
+Dependency direction: `jarrah-cli → jarrah → {jarrah-compiler, jarrah-vm, jarrah-std}`. The compiler and VM share a `jarrah-core`-style set of common types (bytecode format, type representations, constants) — either a small shared crate or a module re-exported from `jarrah-compiler`; implementer's choice, but the VM must not depend on the parser.
 
 Embedding flow:
 
 ```rust
 let ctx = Context::new()
-    .module(wscript_std::math())
+    .module(jarrah_std::math())
     .module(my_app_module());     // host API
 let unit = ctx.compile(source)?;  // ALL type errors surface here
 let mut vm = Vm::new(&ctx);
@@ -74,7 +74,7 @@ Key invariant: **the type checker knows every host signature before checking a s
 
 Primitives (value types, stored inline in registers):
 
-| wscript type | representation |
+| Jarrah type | representation |
 |---|---|
 | `int` | `i64` |
 | `float` | `f64` |
@@ -169,7 +169,7 @@ remain future stages; the rest of this section records the v1 stance.)*
 ### 3.9 Modules & imports
 
 - One file = one script compilation unit in v1. `use module_name` / `use module_name::item` imports from *registered* modules (host or stdlib).
-- **Script-to-script imports are v2.** v1 scripts are single-file. (The CLI may later grow multi-file support; do not block on it.) *(Shipped post-v1: `use helpers` / `use "./x.wscript" as x` — merged-unit compilation with a source map, cycles allowed, entry-file-only exports; see the tour.)*
+- **Script-to-script imports are v2.** v1 scripts are single-file. (The CLI may later grow multi-file support; do not block on it.) *(Shipped post-v1: `use helpers` / `use "./x.jrh" as x` — merged-unit compilation with a source map, cycles allowed, entry-file-only exports; see the tour.)*
 
 ### 3.10 Unit families *(post-v1)*
 
@@ -179,7 +179,7 @@ remain future stages; the rest of this section records the v1 stance.)*
 - A suffix resolves by expected type, then by uniqueness among families in scope; `Family::unit(n)` converts a non-literal, `d.unit` converts back out.
 - Arithmetic is **within-family only** (`D±D→D`, `D*n→D`, `D/D→n`, comparisons → `bool`). No dimensional analysis: `5m / 2s` does not derive a speed.
 - Operators come from the backing number, so operator-trait impls and `#[derive(...)]` on a family are rejected; `impl Display` and inherent methods are allowed.
-- At the host boundary a unit type appears as its backing `i64`/`f64` in base units; `units` is not valid in `.wscripti` interface files.
+- At the host boundary a unit type appears as its backing `i64`/`f64` in base units; `units` is not valid in `.jrhi` interface files.
 
 ---
 
@@ -293,7 +293,7 @@ Script types implementing *host* traits (Rust code taking `Box<dyn Widget>` back
 
 ---
 
-## 7. Standard library (`wscript-std`)
+## 7. Standard library (`jarrah-std`)
 
 Every module is opt-in at embed time (capability-style — nothing ambient) and feature-gated in Cargo. The CLI enables all of them by default.
 
@@ -313,15 +313,15 @@ Every module is opt-in at embed time (capability-style — nothing ambient) and 
 
 ---
 
-## 8. CLI (`wscript-cli`)
+## 8. CLI (`jarrah-cli`)
 
-Binary name `wscript`:
+Binary name `jarrah`:
 
-- `wscript run <file> [args...]` — compile + execute, full stdlib, script args via `process::args()`. Exit code from script `main`'s return (int or unit→0) or 1 on error.
-- `wscript check <file>` — compile only, print diagnostics, exit code reflects success. Honors `.wscripti` files (§9).
-- `wscript repl` — line-oriented REPL. Best-effort: persistent top-level `let` bindings across lines; acceptable to re-compile incrementally. Keep it simple.
-- `wscript lsp` — start the language server on stdio.
-- `wscript fmt` — **stretch goal**, only if trivial; do not block v1 on a formatter.
+- `jarrah run <file> [args...]` — compile + execute, full stdlib, script args via `process::args()`. Exit code from script `main`'s return (int or unit→0) or 1 on error.
+- `jarrah check <file>` — compile only, print diagnostics, exit code reflects success. Honors `.jrhi` files (§9).
+- `jarrah repl` — line-oriented REPL. Best-effort: persistent top-level `let` bindings across lines; acceptable to re-compile incrementally. Keep it simple.
+- `jarrah lsp` — start the language server on stdio.
+- `jarrah fmt` — **stretch goal**, only if trivial; do not block v1 on a formatter.
 
 Pretty diagnostics with source spans, colors when TTY. Runtime faults
 render the message, a source snippet when available, and a script stack
@@ -330,23 +330,23 @@ shows the first and last ten and reports how many frames it omitted.
 
 ## 9. LSP
 
-- Built on `tower-lsp`, launched via `wscript lsp` (stdio).
+- Built on `tower-lsp`, launched via `jarrah lsp` (stdio).
 - **v1 features, in priority order:**
   1. Diagnostics (straight reuse of compiler errors; requires the error-recovering parser from §5.1)
   2. Hover (inferred types, signatures, doc strings on host decls if present)
-  3. Go-to-definition (script symbols jump to their declaration in the current or imported file, host symbols jump to the `.wscripti` entry)
+  3. Go-to-definition (script symbols jump to their declaration in the current or imported file, host symbols jump to the `.jrhi` entry)
   4. Completions (keywords, in-scope symbols, module members, struct fields, enum variants after `::`, methods after `.`)
 - **Deferred:** rename, find-references, semantic tokens, formatting, code actions.
 
-### 9.1 Declaration files (`.wscripti`) — the host-API problem
+### 9.1 Declaration files (`.jrhi`) — the host-API problem
 
-The point of wscript is scripting against host-registered APIs the LSP has never seen. Fix:
+The point of Jarrah is scripting against host-registered APIs the LSP has never seen. Fix:
 
-- `Context::write_interface(path)` dumps every registered module/function/type/const signature to a `.wscripti` interface file — a *textual, human-readable* subset of wscript syntax (declarations only, no bodies), versioned and diff-friendly. Think `.d.ts`.
-- Within one `.wscripti` file, structs and enums may refer to each other in any declaration order.
-- A small project manifest (`wscript.toml`) in the workspace root lists `.wscripti` files (and later, settings). The LSP and `wscript check` both honor it.
-- `wscript-std` ships generated `.wscripti` files for its modules so the LSP works out of the box for CLI scripts.
-- The `.wscripti` grammar is a strict subset of the language grammar — parse it with the same parser.
+- `Context::write_interface(path)` dumps every registered module/function/type/const signature to a `.jrhi` interface file — a *textual, human-readable* subset of Jarrah syntax (declarations only, no bodies), versioned and diff-friendly. Think `.d.ts`.
+- Within one `.jrhi` file, structs and enums may refer to each other in any declaration order.
+- A small project manifest (`jarrah.toml`) in the workspace root lists `.jrhi` files (and later, settings). The LSP and `jarrah check` both honor it.
+- `jarrah-std` ships generated `.jrhi` files for its modules so the LSP works out of the box for CLI scripts.
+- The `.jrhi` grammar is a strict subset of the language grammar — parse it with the same parser.
 
 ---
 
@@ -354,21 +354,21 @@ The point of wscript is scripting against host-registered APIs the LSP has never
 
 Each milestone should land with tests passing and an updated `examples/` script demonstrating the new surface.
 
-1. **M1 — Core pipeline:** lexer, parser (with recovery), AST; `let`, functions, primitives, arithmetic/comparison, `if`/`while`/blocks; type checker for the above; bytecode + VM executing it; `wscript run`/`wscript check` minimal. *Gate: fib/fizzbuzz scripts run.*
+1. **M1 — Core pipeline:** lexer, parser (with recovery), AST; `let`, functions, primitives, arithmetic/comparison, `if`/`while`/blocks; type checker for the above; bytecode + VM executing it; `jarrah run`/`jarrah check` minimal. *Gate: fib/fizzbuzz scripts run.*
 2. **M2 — Data types:** structs, impl blocks, methods; enums, `match` with exhaustiveness, `if let`/`let else`; `Option`/`Result` + `?`; `List`/`Map` built-ins with literals (`[1,2,3]`, map literal syntax of implementer's choosing — propose, don't agonize); `for` loops; `string` type + methods. *Gate: a non-trivial script (e.g., a small interpreter or task-list app) runs.*
 3. **M3 — Traits & Rc semantics:** traits, impl Trait for Type, `dyn Trait` vtable dispatch, operator traits, derives; `weak[T]`; reference-semantics test suite (aliasing, mutation visibility, cycle-leak documented behavior).
 4. **M4 — Interop:** `Context`/`Module`/registration, `#[derive(Script)]` (data + opaque), `FromValue`/`IntoValue`, `vm.call`, `ScriptFn`, `Shared<T>`, host-signature type checking with good diagnostics. *Gate: an example host app (mini TUI or echo server) scripted end to end.*
-5. **M5 — Stdlib:** all §7 modules + the shared `Value` type; feature gates; `.wscripti` generation for std.
-6. **M6 — Tooling:** REPL; LSP with the four v1 features; `wscript.toml` + `.wscripti` consumption; editor smoke test (VS Code via generic LSP client is sufficient — no extension required for v1).
+5. **M5 — Stdlib:** all §7 modules + the shared `Value` type; feature gates; `.jrhi` generation for std.
+6. **M6 — Tooling:** REPL; LSP with the four v1 features; `jarrah.toml` + `.jrhi` consumption; editor smoke test (VS Code via generic LSP client is sufficient — no extension required for v1).
 7. **M7 — Polish:** diagnostics pass (every error has a help text), docs (language tour + embedding guide + stdlib reference), benchmark vs Lua/Rhai/Rune on a few microbenchmarks (honest numbers, whatever they are).
 
 ## 11. Testing requirements
 
 - Compiler: snapshot tests for diagnostics (insta or similar); golden tests parser → AST.
 - Type checker: positive/negative test pairs per feature, especially match exhaustiveness and host-signature misuse.
-- VM: behavior tests written *in wscript* under `tests/scripts/`, runner asserts on output/exit.
+- VM: behavior tests written *in Jarrah* under `tests/scripts/`, runner asserts on output/exit.
 - Interop: round-trip conversion tests for every `FromValue`/`IntoValue` impl; aliasing-violation-returns-Err tests.
-- Fuzzing: `wscript-cli/tests/fuzz.rs` gives random and mutated source text to the lexer, parser, checker and emitter. `just ci::check` runs a short part with a fixed seed; `just fuzz-run <seconds> <seed>` runs longer.
+- Fuzzing: `jarrah-cli/tests/fuzz.rs` gives random and mutated source text to the lexer, parser, checker and emitter. `just ci::check` runs a short part with a fixed seed; `just fuzz-run <seconds> <seed>` runs longer.
 
 ## 12. Risks & known tradeoffs (decided — do not relitigate without flagging)
 
@@ -445,7 +445,7 @@ fn main() -> int {
 ## Appendix B — Embedding sample (target surface)
 
 ```rust
-use wscript::{Context, Module, Vm, ScriptFn};
+use jarrah::{Context, Module, Vm, ScriptFn};
 
 #[derive(Script)]
 struct KeyEvent { code: char, ctrl: bool }
@@ -465,13 +465,13 @@ fn pane_module() -> Module {
 
 fn main() -> anyhow::Result<()> {
     let ctx = Context::new()
-        .module(wscript_std::math())
-        .module(wscript_std::string())
+        .module(jarrah_std::math())
+        .module(jarrah_std::string())
         .module(pane_module());
 
-    ctx.write_interface("api.wscripti")?;          // for the LSP
+    ctx.write_interface("api.jrhi")?;          // for the LSP
 
-    let unit = ctx.compile(&std::fs::read_to_string("init.wscript")?)?;
+    let unit = ctx.compile(&std::fs::read_to_string("init.jrh")?)?;
     let mut vm = Vm::new(&ctx);
 
     let on_key: ScriptFn<(KeyEvent,), bool> = unit.fn_handle("on_key")?;

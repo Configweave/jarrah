@@ -1,6 +1,6 @@
 [package]
 name = "jarrah-compiler"
-description = "jarrah compiler: lexer, parser, type checker, bytecode emitter"
+description = "Jarrah compiler: lexer, parser, type checker, bytecode emitter"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
