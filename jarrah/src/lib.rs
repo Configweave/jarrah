@@ -44,8 +44,8 @@ pub use jarrah_core::types::{FnSig, Type};
 pub use jarrah_core::value::Value;
 pub use jarrah_macros::Script;
 pub use jarrah_vm::{
-    DEFAULT_CALL_DEPTH_LIMIT, PrintHook, REENTRY_DEPTH_LIMIT, RuntimeError, TraceFrame, VmConfig,
-    stdout_sink,
+    DEFAULT_CALL_DEPTH_LIMIT, PrintHook, REENTRY_DEPTH_LIMIT, RefuelHook, RuntimeError, TraceFrame,
+    VmConfig, stdout_sink,
 };
 pub use session::{RunOutcome, Session, SessionBuilder};
 
@@ -378,7 +378,8 @@ impl Vm {
     /// host call costs 1 for the dispatch, what the host function does
     /// internally is not metered. The tank belongs to the `Vm` and
     /// depletes across calls until set again — set it before each call
-    /// for a per-call budget, or once per tick for a shared one.
+    /// for a per-call budget, or once per tick for a shared one. While a
+    /// script runs, [`VmConfig::refuel`] can fill it back up to `n`.
     /// Accounting is exact but charged at control-transfer points
     /// (jumps, calls, returns), so exhaustion surfaces at the end of
     /// the current straight-line run of instructions — never past a
