@@ -1,0 +1,33 @@
+[package]
+name = "jarrah-cli"
+description = "jarrah command-line interface: run, check, repl, lsp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+
+[lib]
+name = "jarrah_cli"
+path = "src/lib.rs"
+
+[[bin]]
+name = "jarrah"
+path = "src/main.rs"
+
+[dependencies]
+jarrah.workspace = true
+jarrah-std.workspace = true
+jarrah-compiler.workspace = true
+ariadne = "0.6"
+rustyline = "19"
+toml = "1"
+tower-lsp-server = "0.23"
+tokio = { version = "1", features = ["rt-multi-thread", "io-std", "macros"] }
+
+[dev-dependencies]
+# The fuel snapshot reads bytecode to prove the corpus covers every path
+# fuel is charged at; the .wscripti tests compare `Const`s and run a unit
+# compiled against an interface registry the umbrella never built.
+jarrah-core.workspace = true
+jarrah-vm.workspace = true

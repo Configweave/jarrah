@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Instructions for agents that work on wscript in Terrarium (project `wscript`).
+Instructions for agents that work on jarrah in Terrarium (project `wscript`).
 Read `CLAUDE.md` for the language, the layout and the regeneration recipes.
 Where `CLAUDE.md` describes the old flow (aciddog board, `.tree/` worktrees,
 pull requests onto `main`), this file wins.

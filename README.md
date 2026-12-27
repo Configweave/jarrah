@@ -1,4 +1,4 @@
-# wscript
+# jarrah
 
 An embeddable, statically typed, Rust-flavored scripting language —
 occupying the niche for Rust applications that Lua occupies for C
@@ -57,21 +57,21 @@ What sets it apart from Lua/Rhai/Rune:
 
 | crate | contents |
 |---|---|
-| `wscript` | umbrella: embedding API (`Context`, `Vm`, `ScriptFn`, `Shared`), re-exports |
-| `wscript-core` | shared types: spans, diagnostics, type repr, bytecode, values, registry |
-| `wscript-compiler` | lexer, error-recovering parser, type checker, bytecode emitter |
-| `wscript-vm` | register-based VM (one per thread; `Context`/units shared across threads) |
-| `wscript-std` | stdlib: math, fs, process, json/toml/xml over one `Value` type — capability-style, feature-gated |
-| `wscript-macros` | `#[derive(Script)]` |
-| `wscript-cli` | the `wscript` binary: `run`, `check`, `repl`, `lsp` |
+| `jarrah` | umbrella: embedding API (`Context`, `Vm`, `ScriptFn`, `Shared`), re-exports |
+| `jarrah-core` | shared types: spans, diagnostics, type repr, bytecode, values, registry |
+| `jarrah-compiler` | lexer, error-recovering parser, type checker, bytecode emitter |
+| `jarrah-vm` | register-based VM (one per thread; `Context`/units shared across threads) |
+| `jarrah-std` | stdlib: math, fs, process, json/toml/xml over one `Value` type — capability-style, feature-gated |
+| `jarrah-macros` | `#[derive(Script)]` |
+| `jarrah-cli` | the `jarrah` binary: `run`, `check`, `repl`, `lsp` |
 
 ## CLI
 
 ```sh
-wscript run script.wscript [args...]   # compile + execute (full stdlib)
-wscript check script.wscript           # compile only; honors wscript.toml/.wscripti
-wscript repl                        # persistent-binding REPL
-wscript lsp                         # language server (diagnostics, hover,
+jarrah run script.wscript [args...]   # compile + execute (full stdlib)
+jarrah check script.wscript           # compile only; honors wscript.toml/.wscripti
+jarrah repl                        # persistent-binding REPL
+jarrah lsp                         # language server (diagnostics, hover,
                                  # goto-definition, completions)
 ```
 
@@ -89,8 +89,8 @@ embedding guide, benchmarks), projected into a book, a Claude Code skill
 ## Building
 
 Standard Rust toolchain: `cargo build`, `cargo test`, `cargo clippy`.
-Examples live in `examples/` (run with `wscript run`) and
-`wscript/examples/host_app.rs` (`cargo run -p wscript --example host_app`).
+Examples live in `examples/` (run with `jarrah run`) and
+`jarrah/examples/host_app.rs` (`cargo run -p jarrah --example host_app`).
 
 `just ci::check` is the merge bar — format check, lint, tests, examples — and is
 what CI runs, one job per part. `just --list ci` shows the parts individually.
@@ -101,7 +101,7 @@ seed. `just fuzz-run 600 7` does it for 600 seconds with seed 7.
 ### Releases
 
 Releases are cut by CI from `main`; nothing is tagged by hand. An empty commit
-carrying a trailer publishes a tag and the `wscript` binaries for
+carrying a trailer publishes a tag and the `jarrah` binaries for
 `x86_64-unknown-linux-gnu` and `x86_64-pc-windows-msvc`:
 
 ```sh
@@ -116,6 +116,6 @@ reproduce a release build locally.
 
 ## License
 
-wscript is licensed under the MIT License. See [LICENSE](LICENSE) for the full
+jarrah is licensed under the MIT License. See [LICENSE](LICENSE) for the full
 text. The license is set as `license = "MIT"` in `[workspace.package]` in
 `Cargo.toml`.

@@ -102,9 +102,9 @@ fn apply(store: Store, cmd: Command) {
 fn main() -> int {
     let store = Store { tasks: [], next_id: 1 }
     let script = [
-        Command::Add("write the parser #wscript"),
+        Command::Add("write the parser #jarrah"),
         Command::Add("water the plants #home"),
-        Command::Add("emit bytecode #wscript"),
+        Command::Add("emit bytecode #jarrah"),
         Command::Done(1),
         Command::Remove(2),
         Command::Done(99),
