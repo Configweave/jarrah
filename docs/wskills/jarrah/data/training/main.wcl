@@ -490,7 +490,7 @@ use json
 use toml
 
 fn main() -> int {
-    let raw = "{\"name\": \"demo\", \"port\": 8080}"
+    let raw = "{{\"name\": \"demo\", \"port\": 8080}}"
     let conf = json::parse(raw).unwrap()
     let port = conf.get("port").unwrap().as_int().unwrap_or(80)
     println(fmt("service on port {}", port))

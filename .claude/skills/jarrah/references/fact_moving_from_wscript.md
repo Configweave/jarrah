@@ -12,7 +12,7 @@ Jarrah was called wscript before. The language is the same: only names changed.
 | Project manifest | `wscript.toml` | `jarrah.toml` |
 | REPL history file | `WSCRIPT_HISTORY`, or `wscript/history` in the state directory | `JARRAH_HISTORY`, or `jarrah/history` in the state directory |
 
-The address of the repo is still `https://github.com/Configweave/wscript`.
+The repository moved to `https://github.com/Configweave/jarrah`. The old address redirects to the new one. Use the new address for all Jarrah crates in your project because Cargo treats the two addresses as different sources.
 
 ## Files with an old name still work
 
@@ -26,7 +26,7 @@ A Rust project can use the new crate under the old name, so `use wscript::...` i
 
 ```toml
 [dependencies]
-wscript = { package = "jarrah", git = "https://github.com/Configweave/wscript" }
+wscript = { package = "jarrah", git = "https://github.com/Configweave/jarrah" }
 ```
 
 A crate that uses `#[derive(Script)]` also needs this line in its crate root (`main.rs` or `lib.rs`), because the generated code names the crate `jarrah`:
