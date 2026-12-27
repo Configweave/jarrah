@@ -1268,6 +1268,8 @@ impl Vm {
     /// ([`VmConfig::refuel`]). It works on `self.fuel`, which
     /// [`Transfer::transfer_native`] lends for the call, so each dispatch
     /// loop below this one gets the new amount when it takes its tank back.
+    /// Out of line, so that it adds nothing to the dispatch loop.
+    #[inline(never)]
     fn refill(&mut self) {
         if self.fuel.is_some()
             && let Some(hook) = &mut self.refuel
