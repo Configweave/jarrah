@@ -1,0 +1,3 @@
+# The project beside this one, with the file names of wscript: they still work.
+interfaces = ["api.wscripti"]
+src_roots = ["scripts"]

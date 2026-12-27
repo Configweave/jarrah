@@ -21,7 +21,10 @@ mod session;
 use std::cell::{Ref, RefMut};
 use std::fmt;
 use std::marker::PhantomData;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
+
+use jarrah_core::file_names::{OLD_SCRIPT_EXT, SCRIPT_EXT};
 
 pub use jarrah_compiler::{
     Analysis, CompileFailure, Compiled, ImportSpec, NoImports, ResolvedSource, SourceResolver,
@@ -201,17 +204,31 @@ impl Context {
 /// It **reads the disk**, but only script files below the directory of the
 /// entry file or below a source root. The canonical path counts, so `..`,
 /// an absolute path or a symbolic link does not lead out. A script file ends
-/// in `.jrh`, or has the ending of the entry file.
+/// in `.jrh`, in the old ending `.wscript`, or in the ending of the entry file.
+///
+/// In each directory a bare name is `name.jrh` first, then `name.wscript`. A
+/// path import means exactly the file that it names.
 pub struct FsResolver {
     /// Extra directories searched (after the importing file's own
     /// directory) for `use name` imports — `jarrah.toml`'s `src_roots`.
     /// A path import may name a file below them too.
-    pub roots: Vec<std::path::PathBuf>,
+    pub roots: Vec<PathBuf>,
 }
 
 impl FsResolver {
     pub fn new() -> FsResolver {
         FsResolver { roots: Vec::new() }
+    }
+
+    /// The canonical path of `file`, when a program with this entry file may
+    /// load it.
+    fn loadable(&self, entry: &str, file: &Path) -> Option<PathBuf> {
+        let real = file.is_file().then(|| file.canonicalize().ok()).flatten()?;
+        let inside = std::iter::once(parent_dir(entry))
+            .chain(self.roots.iter().map(PathBuf::as_path))
+            .filter_map(|dir| dir.canonicalize().ok())
+            .any(|dir| real.starts_with(dir));
+        (inside && is_script(entry, &real)).then_some(real)
     }
 }
 
@@ -237,16 +254,10 @@ impl jarrah_compiler::SourceResolver for FsResolver {
         from: &str,
         spec: jarrah_compiler::ImportSpec,
     ) -> Result<jarrah_compiler::ResolvedSource, String> {
-        use std::path::{Path, PathBuf};
-        let entry_ext = Path::new(entry).extension();
-        let is_script = |p: &Path| {
-            p.extension()
-                .is_some_and(|ext| ext == "jrh" || Some(ext) == entry_ext)
-        };
         let from_dir = parent_dir(from);
         let candidates: Vec<PathBuf> = match &spec {
             jarrah_compiler::ImportSpec::Path(p) => {
-                if !is_script(Path::new(p)) {
+                if !is_script(entry, Path::new(p)) {
                     return Err(
                         "a script file ends in `.jrh`, or in the ending of the entry file"
                             .to_string(),
@@ -254,21 +265,15 @@ impl jarrah_compiler::SourceResolver for FsResolver {
                 }
                 vec![from_dir.join(p)]
             }
-            jarrah_compiler::ImportSpec::Name(n) => {
-                let file = format!("{n}.jrh");
-                std::iter::once(from_dir.to_path_buf())
-                    .chain(self.roots.iter().cloned())
-                    .map(|d| d.join(&file))
-                    .collect()
-            }
+            jarrah_compiler::ImportSpec::Name(n) => std::iter::once(from_dir)
+                .chain(self.roots.iter().map(PathBuf::as_path))
+                .flat_map(|d| {
+                    [SCRIPT_EXT, OLD_SCRIPT_EXT].map(|ext| d.join(format!("{n}.{ext}")))
+                })
+                .collect(),
         };
         if let Some(cand) = candidates.iter().find(|c| c.is_file())
-            && let Ok(real) = cand.canonicalize()
-            && is_script(&real)
-            && std::iter::once(parent_dir(entry))
-                .chain(self.roots.iter().map(PathBuf::as_path))
-                .filter_map(|dir| dir.canonicalize().ok())
-                .any(|dir| real.starts_with(dir))
+            && let Some(real) = self.loadable(entry, cand)
         {
             // Read the path that was checked, not the one that was written.
             let src = std::fs::read_to_string(&real).map_err(|e| e.to_string())?;
@@ -290,11 +295,29 @@ impl jarrah_compiler::SourceResolver for FsResolver {
                 .join(", ")
         ))
     }
+
+    fn old_name_beside(&self, entry: &str, used: &str) -> Option<String> {
+        let used = Path::new(used);
+        if used.extension()? != SCRIPT_EXT {
+            return None;
+        }
+        let old = used.with_extension(OLD_SCRIPT_EXT);
+        let real = self.loadable(entry, &old)?;
+        // A link from one name to the other is one file, not two.
+        (used.canonicalize().ok()? != real).then(|| old.to_string_lossy().into_owned())
+    }
+}
+
+/// Whether the ending of `file` is one of the language or the one of the
+/// entry file.
+fn is_script(entry: &str, file: &Path) -> bool {
+    file.extension().is_some_and(|ext| {
+        ext == SCRIPT_EXT || ext == OLD_SCRIPT_EXT || Some(ext) == Path::new(entry).extension()
+    })
 }
 
 /// The directory of a file path; the working directory when it names none.
-fn parent_dir(path: &str) -> &std::path::Path {
-    use std::path::Path;
+fn parent_dir(path: &str) -> &Path {
     match Path::new(path).parent() {
         Some(dir) if !dir.as_os_str().is_empty() => dir,
         _ => Path::new("."),

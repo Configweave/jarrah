@@ -464,6 +464,56 @@ fn lsp_honors_the_manifest_src_roots() {
     lsp.notify("exit", "null");
 }
 
+/// The next diagnostics are for `file`: one warning for each of these new
+/// names, and nothing else.
+fn expect_warnings(lsp: &mut Lsp, file: &str, new_names: &[&str]) {
+    let message = lsp.read_until("publishDiagnostics");
+    assert!(message.contains(&format!("/{file}\"")), "{message}");
+    for severity in [r#""severity":"#, r#""severity":2"#] {
+        let count = message.matches(severity).count();
+        assert_eq!(count, new_names.len(), "{message}");
+    }
+    for name in new_names {
+        assert!(message.contains(&format!("/{name}`")), "{message}");
+    }
+}
+
+/// The same project with the file names of wscript works too, with one warning
+/// for each file: the manifest and the interface when the server starts, the
+/// scripts when a document is opened.
+#[test]
+fn lsp_warns_about_old_file_names() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/old-names");
+    let entry = root.join("main.wscript");
+    let text = std::fs::read_to_string(&entry).expect("fixture readable");
+    let entry_uri = format!("file://{}", entry.display());
+
+    let mut lsp = Lsp::start();
+    let id = lsp.request(
+        "initialize",
+        &format!(
+            r#"{{"capabilities":{{}},"rootUri":"file://{}"}}"#,
+            root.display()
+        ),
+    );
+    lsp.read_until(&format!("\"id\":{id}"));
+    lsp.notify("initialized", "{}");
+    expect_warnings(&mut lsp, "wscript.toml", &["jarrah.toml"]);
+    expect_warnings(&mut lsp, "api.wscripti", &["api.jrhi"]);
+
+    lsp.notify(
+        "textDocument/didOpen",
+        &format!(
+            r#"{{"textDocument":{{"uri":"{entry_uri}","languageId":"jarrah","version":1,"text":{}}}}}"#,
+            serde_jsonish(&text)
+        ),
+    );
+    expect_warnings(&mut lsp, "main.wscript", &["main.jrh", "scripts/helper.jrh"]);
+
+    lsp.request("shutdown", "null");
+    lsp.notify("exit", "null");
+}
+
 /// `module::` completes to that module's members, in an expression and in
 /// a `use` — the two places a qualified name is written.
 #[test]

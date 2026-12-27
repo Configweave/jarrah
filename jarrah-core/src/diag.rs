@@ -458,6 +458,13 @@ pub static CODES: &[RegisteredCode] = &[
         "W0002",
         "remove the unreachable arm or reorder the patterns",
     ),
+    exempt(
+        "W0003",
+        "the old name still works; after the rename, change each `use \"path\"` \
+         and each manifest entry that names the file",
+        "it is about the name of a file, and a fixture is compiled as text \
+         without one. Covered by `jarrah/tests/old_names.rs`.",
+    ),
 ];
 
 /// Fallback help text per diagnostic code, used by renderers when a

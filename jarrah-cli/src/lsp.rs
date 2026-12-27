@@ -152,7 +152,24 @@ impl LanguageServer for Backend {
         })
     }
 
-    async fn initialized(&self, _: InitializedParams) {}
+    /// The manifest and the interface files are not opened as scripts, so
+    /// their old names are reported here, each on its own file.
+    async fn initialized(&self, _: InitializedParams) {
+        let old_names = self.state.lock().unwrap().project.old_names.clone();
+        for old in old_names {
+            let Some(uri) = Uri::from_file_path(&old.path) else {
+                continue;
+            };
+            let diag = Diagnostic {
+                severity: Some(DiagnosticSeverity::WARNING),
+                code: Some(NumberOrString::String("W0003".into())),
+                source: Some("jarrah".into()),
+                message: old.message,
+                ..Diagnostic::default()
+            };
+            self.client.publish_diagnostics(uri, vec![diag], None).await;
+        }
+    }
 
     async fn shutdown(&self) -> LspResult<()> {
         Ok(())
