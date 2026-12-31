@@ -6,6 +6,7 @@ programs. Compiles to bytecode, runs on a register-based VM.
 
 Jarrah is a hard, red Australian timber, and the language was called wscript
 before: see [Moving from wscript](.claude/skills/jarrah/references/fact_moving_from_wscript.md).
+What changed since v0.3.0 is in the [release notes of 0.4.0](docs/releases/0.4.0.md).
 
 ```rust
 use math
