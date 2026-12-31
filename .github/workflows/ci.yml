@@ -181,6 +181,13 @@ jobs:
   # first, so `jarrah --version` — which reads CARGO_PKG_VERSION — matches the
   # tag it was published under.
   #
+  # The Linux program is built in the container `image`, not on the runner: a
+  # program needs the glibc it was linked with, or a newer one, and the glibc of
+  # `ubuntu-latest` moves. The tag fixes the Debian release, and
+  # rust-toolchain.toml still chooses the Rust version. A static musl program
+  # would also start everywhere, but its allocator made a script that builds
+  # many strings take almost twice as long.
+  #
   # Gated on every check job, not just `test`: a release is the one build whose
   # provenance has to be beyond argument.
   build-cli:
@@ -199,6 +206,7 @@ jobs:
             target: x86_64-unknown-linux-gnu
             bin: jarrah
             suffix: linux-x86_64
+            image: rust:1-bookworm
           - os: windows-latest
             target: x86_64-pc-windows-msvc
             bin: jarrah.exe
@@ -209,15 +217,31 @@ jobs:
       - uses: taiki-e/install-action@just
       - uses: Swatinem/rust-cache@v2
         with:
-          key: cli-${{ matrix.target }}
+          # The image is in the key: build scripts and proc macros that the
+          # runner linked do not load in an image with an older glibc.
+          key: cli-${{ matrix.target }}-${{ matrix.image }}
       - name: Stamp version
         run: just release-stamp "${{ needs.version.outputs.version }}"
       - name: Build
+        if: ${{ !matrix.image }}
         run: cargo build -p jarrah-cli --bin jarrah --release --target ${{ matrix.target }}
+      - name: Build in ${{ matrix.image }}
+        if: ${{ matrix.image }}
+        run: |
+          docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/src" -w /src "${{ matrix.image }}" \
+            sh -ec 'rustup toolchain install
+                    cargo build -p jarrah-cli --bin jarrah --release --target ${{ matrix.target }}'
       - name: Stage asset
         run: |
           V="${{ needs.version.outputs.version }}"
           cp "target/${{ matrix.target }}/release/${{ matrix.bin }}" "jarrah-$V-${{ matrix.suffix }}"
+      # Stops the release when the program needs a newer glibc than Debian 12 has.
+      - name: Start the program on Debian 12
+        if: ${{ matrix.image }}
+        run: |
+          BIN="./jarrah-${{ needs.version.outputs.version }}-${{ matrix.suffix }}"
+          docker run --rm -v "$PWD:/src:ro" -w /src debian:12 \
+            sh -ec "$BIN --version; $BIN check examples/tasklist.jrh"
       - uses: actions/upload-artifact@v7
         with:
           name: cli-${{ matrix.target }}
